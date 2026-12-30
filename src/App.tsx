@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import './App.css'
-
-const sampleName = 'Saanvi Iyer'
+import DemoWorkspace from './demo/DemoWorkspace'
 
 function App() {
-  const [sampleOpened, setSampleOpened] = useState(false)
   const [privacyOpen, setPrivacyOpen] = useState(false)
   const privacyLinkRef = useRef<HTMLAnchorElement>(null)
   const privacyHeadingRef = useRef<HTMLHeadingElement>(null)
@@ -48,13 +46,9 @@ function App() {
             </p>
 
             <div className="hero-actions">
-              <button
-                className="primary-action"
-                type="button"
-                onClick={() => setSampleOpened(true)}
-              >
+              <a className="primary-action" href="#sample-demo">
                 Try a sample
-              </button>
+              </a>
               <a
                 aria-controls="privacy-panel"
                 aria-expanded={privacyOpen}
@@ -70,77 +64,8 @@ function App() {
               </a>
             </div>
 
-            <p
-              aria-atomic="true"
-              aria-live="polite"
-              className="action-status"
-              role="status"
-            >
-              {sampleOpened
-                ? 'Fictional sample opened locally. The suggested value still needs your review.'
-                : ''}
-            </p>
           </div>
-
-          <section
-            aria-labelledby="preview-title"
-            className="document-preview"
-          >
-            <div className="preview-heading">
-              <div>
-                <p className="eyebrow">A FICTIONAL EXAMPLE</p>
-                <h2 id="preview-title">Student application</h2>
-              </div>
-              <span className="document-type">Application form</span>
-            </div>
-
-            <div className="source-card">
-              <div className="card-heading">
-                <h3>From your details</h3>
-                <span className="source-label">Sample profile</span>
-              </div>
-              <dl className="detail-row">
-                <dt>Full name</dt>
-                <dd>{sampleOpened ? sampleName : 'Try the sample to view'}</dd>
-              </dl>
-            </div>
-
-            <div className="suggestion" aria-label="Suggested field match">
-              <span className="suggestion-rule" aria-hidden="true" />
-              <span className="suggestion-label">Suggested match</span>
-              <span className="suggestion-mapping">
-                Full name <span aria-hidden="true">→</span> Applicant name
-              </span>
-            </div>
-
-            <div className="form-preview">
-              <div className="card-heading">
-                <h3>Application form</h3>
-                <span className="page-label">Page 1</span>
-              </div>
-              <dl className="document-field">
-                <dt>Applicant name</dt>
-                <dd>
-                  {sampleOpened
-                    ? sampleName
-                    : 'Suggested value will appear here'}
-                </dd>
-              </dl>
-              <div className="review-decision">
-                <span className="review-dot" aria-hidden="true" />
-                <div>
-                  <span className="decision-label">Review decision</span>
-                  <strong>
-                    {sampleOpened ? 'Needs your review' : 'Not reviewed'}
-                  </strong>
-                </div>
-              </div>
-            </div>
-
-            <p className="preview-caption">
-              Nothing is submitted. Every suggested value needs your review.
-            </p>
-          </section>
+          <DemoWorkspace />
         </section>
 
         <aside

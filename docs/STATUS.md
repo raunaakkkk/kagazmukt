@@ -159,13 +159,59 @@
 
 - Step 04 — Demo.
 
+## Step 04 — Build the first working demo
+
+- [x] Add an isolated, typed fictional student workshop form and a general event registration example.
+- [x] Show source facts, destination preview, explicit example mappings, proposed values, and explanations.
+- [x] Add per-field Approve, Edit, Skip, and Undo controls; edits affect only the selected sample form.
+- [x] Keep missing phone, ambiguous “Year,” and prohibited signature fields blank with visible reasons.
+- [x] Add state-derived progress and a review summary with approved values and unfilled fields.
+- [x] Add reset for both examples and tests for keyboard activation, editing, skip, reset, and session isolation.
+- [x] Inspect desktop and phone layouts in the browser and verify no horizontal overflow.
+
+### Files
+
+- Updated: `package.json`, `package-lock.json`, `src/App.tsx`, `src/App.css`, `src/App.test.tsx`, `src/index.css`, and this status file.
+- Added: `src/demo/demo-data.ts`, `src/demo/demo-state.ts`, `src/demo/DemoWorkspace.tsx`, and `src/demo/DemoWorkspace.css`.
+
+### Choices
+
+- Added `@testing-library/user-event` as a test-only dependency for realistic keyboard and interaction tests.
+- Kept two synthetic sample profiles in separate in-memory session state. Editing or approving values never changes either source profile; reset restores both samples.
+- All fixture mappings are labelled as examples, not AI-generated. Missing phone values are not invented. Ambiguous “Year” and signature fields stay blocked; they cannot be approved or edited into the preview.
+- The review summary reflects current decisions and names each field still blank. The demo has no download or submit action.
+
+### Checks
+
+- `npm.cmd run verify` — `PASS`: ESLint, TypeScript, 4 Vitest files / 44 tests, and production build all passed.
+- Browser — `PASS`: `http://127.0.0.1:5173/`, title `KagazMukt | Paperwork, made lighter`; the live sample was inspected at 320px, 390px, and 1440px with no horizontal overflow.
+- Browser interaction — `PASS`: approving the fictional full name updated the preview and state announcement; the summary showed 1 approved and 5 still blank, including the missing phone and blocked fields.
+- Exact PowerShell verification commands:
+
+  ```powershell
+  Set-Location 'D:\KagazMukt'
+  npm.cmd run verify
+  npm.cmd run dev
+  ```
+
+- The existing loopback development server is running at `http://127.0.0.1:5173/`; stop it with `Ctrl+C` in its PowerShell window.
+- Not tested: Playwright end-to-end automation, physical mobile devices, other browser engines, and assistive-technology screen-reader output.
+
+### Blockers
+
+- None for Step 04. PDF intake, reusable profiles, actual matching/AI, and export are future steps and are not represented as implemented.
+
+### Next
+
+- Step 05 — Profile.
+
 ## Checklist
 
 - [x] 00 preflight
 - [x] 01 scaffold
 - [x] 02 data policy
 - [x] 03 design
-- [ ] 04 demo
+- [x] 04 demo
 - [ ] 05 profile
 - [ ] 06 encrypted file
 - [ ] 07 PDF intake

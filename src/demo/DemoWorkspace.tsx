@@ -1,0 +1,697 @@
+import { useState, type FormEvent } from 'react'
+import {
+  DocumentSessionSchema,
+  MAX_PROFILE_VALUE_LENGTH,
+  ReviewDecisionSchema,
+  PROFILE_FIELD_LABELS,
+  type ReviewDecision,
+} from '../domain/schema'
+import { createReviewDecision } from '../policy/review-policy'
+import {
+  evaluateFieldPolicy,
+  validateManualMapping,
+} from '../policy/field-policy'
+import {
+  demoForms,
+  demoFormOrder,
+  type DemoFieldFixture,
+  type DemoFormId,
+} from './demo-data'
+import {
+  createDemoSessions,
+  type DemoSessionState,
+} from './demo-state'
+import './DemoWorkspace.css'
+
+interface ReviewRowProps {
+  fieldFixture: DemoFieldFixture
+  profile: DemoSessionState['profile']
+  decision: ReviewDecision
+  editing: boolean
+  editDraft: string
+  onApprove: () => void
+  onEdit: () => void
+  onSkip: () => void
+  onUndo: () => void
+  onSave: (event: FormEvent<HTMLFormElement>) => void
+  onCancel: () => void
+  onDraftChange: (value: string) => void
+}
+
+function isApproved(decision: ReviewDecision): boolean {
+  return (
+    decision.status === 'approved' ||
+    decision.status === 'edited-and-approved'
+  )
+}
+
+function getDecision(session: DemoSessionState, targetFieldId: string) {
+  const decision = session.document.decisions.find(
+    (item) => item.targetFieldId === targetFieldId,
+  )
+  if (decision === undefined) {
+    throw new Error(`Missing demo decision for ${targetFieldId}.`)
+  }
+  return decision
+}
+
+function getStatusLabel(decision: ReviewDecision): string {
+  switch (decision.status) {
+    case 'pending':
+      return 'Needs review'
+    case 'approved':
+      return 'Approved'
+    case 'edited-and-approved':
+      return 'Edited and approved'
+    case 'skipped':
+      return 'Skipped'
+    case 'blocked':
+      return 'Blocked'
+  }
+}
+
+function getProposedValue(
+  fieldFixture: DemoFieldFixture,
+  profile: DemoSessionState['profile'],
+  decision: ReviewDecision,
+): string {
+  if (isApproved(decision)) {
+    return decision.value ?? ''
+  }
+  if (decision.status === 'skipped') {
+    return 'Skipped; destination stays blank.'
+  }
+  if (decision.status === 'blocked') {
+    return 'Not suggested; destination stays blank.'
+  }
+  if (fieldFixture.sourceFieldId === undefined) {
+    return 'No example mapping.'
+  }
+
+  return (
+    profile.values[fieldFixture.sourceFieldId] ??
+    'No value in this sample profile.'
+  )
+}
+
+function getDecisionExplanation(
+  fieldFixture: DemoFieldFixture,
+  decision: ReviewDecision,
+): string {
+  if (decision.reason !== undefined) {
+    return decision.reason
+  }
+  if (decision.status === 'approved') {
+    return 'Approved for this sample form only. The sample profile is unchanged.'
+  }
+  if (decision.status === 'edited-and-approved') {
+    return 'Edited value applies to this sample form only. The sample profile is unchanged.'
+  }
+  return fieldFixture.explanation
+}
+
+function replaceDecision(
+  session: DemoSessionState,
+  targetFieldId: string,
+  nextDecision: ReviewDecision,
+): DemoSessionState {
+  if (
+    !session.document.decisions.some(
+      (item) => item.targetFieldId === targetFieldId,
+    )
+  ) {
+    throw new Error(`Cannot update unknown demo field ${targetFieldId}.`)
+  }
+
+  return {
+    ...session,
+    document: DocumentSessionSchema.parse({
+      ...session.document,
+      decisions: session.document.decisions.map((decision) =>
+        decision.targetFieldId === targetFieldId ? nextDecision : decision,
+      ),
+    }),
+  }
+}
+
+function createBlockedDecision(
+  targetFieldId: string,
+  session: DemoSessionState,
+  reason: string,
+): ReviewDecision {
+  return ReviewDecisionSchema.parse({
+    targetFieldId,
+    status: 'blocked',
+    revisions: session.document.revisions,
+    reason,
+  })
+}
+
+function ReviewRow({
+  fieldFixture,
+  profile,
+  decision,
+  editing,
+  editDraft,
+  onApprove,
+  onEdit,
+  onSkip,
+  onUndo,
+  onSave,
+  onCancel,
+  onDraftChange,
+}: ReviewRowProps) {
+  const { field, sourceFieldId } = fieldFixture
+  const rowHeadingId = `review-heading-${field.id}`
+  const sourceLabel =
+    sourceFieldId === undefined
+      ? 'No source selected'
+      : PROFILE_FIELD_LABELS[sourceFieldId]
+  const proposedValue = getProposedValue(fieldFixture, profile, decision)
+
+  return (
+    <article
+      aria-labelledby={rowHeadingId}
+      className={`review-row review-row--${decision.status}`}
+    >
+      <div className="review-row-heading">
+        <div>
+          <p className="review-row-kicker">Destination field</p>
+          <h4 id={rowHeadingId}>{field.label}</h4>
+        </div>
+        <span className={`review-status review-status--${decision.status}`}>
+          {getStatusLabel(decision)}
+        </span>
+      </div>
+
+      <dl className="review-facts">
+        <div>
+          <dt>Source label</dt>
+          <dd>{sourceLabel}</dd>
+        </div>
+        <div>
+          <dt>Proposed value</dt>
+          <dd className="review-proposed-value">{proposedValue}</dd>
+        </div>
+        <div>
+          <dt>Destination</dt>
+          <dd>{field.label}</dd>
+        </div>
+      </dl>
+
+      <p className="review-explanation">
+        {getDecisionExplanation(fieldFixture, decision)}
+      </p>
+      <p className="mapping-label">
+        {sourceFieldId === undefined
+          ? 'No example mapping · left blank'
+          : 'Explicit example mapping · not AI-generated'}
+      </p>
+
+      {editing && (
+        <form className="demo-edit-form" onSubmit={onSave}>
+          <label htmlFor={`edit-value-${field.id}`}>
+            Edit value for {field.label}
+          </label>
+          <input
+            autoComplete="off"
+            id={`edit-value-${field.id}`}
+            maxLength={MAX_PROFILE_VALUE_LENGTH}
+            onChange={(event) => onDraftChange(event.currentTarget.value)}
+            value={editDraft}
+          />
+          <div className="review-actions">
+            <button className="action-button action-button--save" type="submit">
+              Save for this form
+            </button>
+            <button
+              className="action-button"
+              onClick={onCancel}
+              type="button"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div
+        aria-label={`Actions for ${field.label}`}
+        className="review-actions"
+        role="group"
+      >
+        <button
+          aria-label={`Approve ${field.label}`}
+          className="action-button action-button--approve"
+          onClick={onApprove}
+          type="button"
+        >
+          Approve
+        </button>
+        <button
+          aria-label={`Edit ${field.label}`}
+          className="action-button"
+          onClick={onEdit}
+          type="button"
+        >
+          Edit
+        </button>
+        <button
+          aria-label={`Skip ${field.label}`}
+          className="action-button"
+          onClick={onSkip}
+          type="button"
+        >
+          Skip
+        </button>
+        <button
+          aria-label={`Undo ${field.label}`}
+          className="action-button"
+          onClick={onUndo}
+          type="button"
+        >
+          Undo
+        </button>
+      </div>
+    </article>
+  )
+}
+
+function DemoWorkspace() {
+  const [activeFormId, setActiveFormId] =
+    useState<DemoFormId>('student-workshop')
+  const [sessions, setSessions] = useState(createDemoSessions)
+  const [editingFieldId, setEditingFieldId] = useState<string | null>(null)
+  const [editDraft, setEditDraft] = useState('')
+  const [summaryOpen, setSummaryOpen] = useState(false)
+  const [announcement, setAnnouncement] = useState('')
+
+  const activeForm = demoForms[activeFormId]
+  const activeSession = sessions[activeFormId]
+  const decisions = activeSession.document.decisions
+  const approvedDecisions = decisions.filter(isApproved)
+  const unapprovedFields = activeForm.fields.filter(
+    ({ field }) => !isApproved(getDecision(activeSession, field.id)),
+  )
+
+  function updateActiveSession(
+    update: (session: DemoSessionState) => DemoSessionState,
+  ) {
+    setSessions((current) => ({
+      ...current,
+      [activeFormId]: update(current[activeFormId]),
+    }))
+  }
+
+  function updateDecision(targetFieldId: string, decision: ReviewDecision) {
+    updateActiveSession((session) =>
+      replaceDecision(session, targetFieldId, decision),
+    )
+  }
+
+  function getFieldFixture(targetFieldId: string): DemoFieldFixture {
+    const fieldFixture = activeForm.fields.find(
+      ({ field }) => field.id === targetFieldId,
+    )
+    if (fieldFixture === undefined) {
+      throw new Error(`Unknown field in demo form: ${targetFieldId}.`)
+    }
+    return fieldFixture
+  }
+
+  function applyReview(
+    targetFieldId: string,
+    action: { type: 'approve' } | { type: 'edit-and-approve'; value: string },
+  ) {
+    const fieldFixture = getFieldFixture(targetFieldId)
+    const policy = evaluateFieldPolicy(fieldFixture.field)
+    if (!policy.allowed) {
+      const reason = fieldFixture.explanation || policy.reason
+      updateDecision(
+        targetFieldId,
+        createBlockedDecision(targetFieldId, activeSession, reason),
+      )
+      setAnnouncement(`${fieldFixture.field.label}: ${reason}`)
+      setEditingFieldId(null)
+      return
+    }
+
+    if (fieldFixture.sourceFieldId === undefined) {
+      const reason =
+        fieldFixture.explanation ||
+        'There is no explicit example mapping for this field. It stays blank.'
+      updateDecision(
+        targetFieldId,
+        createBlockedDecision(targetFieldId, activeSession, reason),
+      )
+      setAnnouncement(`${fieldFixture.field.label}: ${reason}`)
+      setEditingFieldId(null)
+      return
+    }
+
+    const mapping = validateManualMapping(
+      fieldFixture.field,
+      fieldFixture.sourceFieldId,
+    )
+    if (!mapping.allowed) {
+      updateDecision(
+        targetFieldId,
+        createBlockedDecision(targetFieldId, activeSession, mapping.reason),
+      )
+      setAnnouncement(`${fieldFixture.field.label}: ${mapping.reason}`)
+      setEditingFieldId(null)
+      return
+    }
+
+    const result = createReviewDecision(
+      activeSession.document,
+      targetFieldId,
+      activeSession.profile,
+      fieldFixture.sourceFieldId,
+      action,
+    )
+    if (result.decision !== undefined) {
+      updateDecision(targetFieldId, result.decision)
+    }
+    setAnnouncement(
+      result.allowed
+        ? `${fieldFixture.field.label}: ${getStatusLabel(result.decision)}. The sample profile was not changed.`
+        : `${fieldFixture.field.label}: ${result.reason}`,
+    )
+    if (result.allowed) {
+      setEditingFieldId(null)
+    }
+  }
+
+  function startEditing(fieldFixture: DemoFieldFixture) {
+    const decision = getDecision(activeSession, fieldFixture.field.id)
+    const existingValue = isApproved(decision) ? decision.value : undefined
+    setEditingFieldId(fieldFixture.field.id)
+    setEditDraft(
+      existingValue ??
+        (fieldFixture.sourceFieldId === undefined
+          ? ''
+          : (activeSession.profile.values[fieldFixture.sourceFieldId] ?? '')),
+    )
+    setAnnouncement(`Editing ${fieldFixture.field.label} for this form only.`)
+  }
+
+  function skipField(fieldFixture: DemoFieldFixture) {
+    const decision = ReviewDecisionSchema.parse({
+      targetFieldId: fieldFixture.field.id,
+      status: 'skipped',
+      sourceFieldId: fieldFixture.sourceFieldId,
+      revisions: activeSession.document.revisions,
+      reason: 'Skipped by you. The destination stays blank.',
+    })
+    updateDecision(fieldFixture.field.id, decision)
+    if (editingFieldId === fieldFixture.field.id) {
+      setEditingFieldId(null)
+    }
+    setAnnouncement(`${fieldFixture.field.label}: skipped; destination stays blank.`)
+  }
+
+  function undoField(fieldFixture: DemoFieldFixture) {
+    const initialDecision = activeSession.initialDecisions.find(
+      (decision) => decision.targetFieldId === fieldFixture.field.id,
+    )
+    if (initialDecision === undefined) {
+      throw new Error(`Missing initial demo decision for ${fieldFixture.field.id}.`)
+    }
+
+    updateDecision(fieldFixture.field.id, initialDecision)
+    if (editingFieldId === fieldFixture.field.id) {
+      setEditingFieldId(null)
+    }
+    setAnnouncement(
+      `${fieldFixture.field.label}: restored to its initial example state.`,
+    )
+  }
+
+  function resetExamples() {
+    setSessions(createDemoSessions())
+    setEditingFieldId(null)
+    setEditDraft('')
+    setSummaryOpen(false)
+    setAnnouncement('Both fictional examples were reset to their starting state.')
+  }
+
+  function selectExample(formId: DemoFormId) {
+    setActiveFormId(formId)
+    setEditingFieldId(null)
+    setSummaryOpen(false)
+    setAnnouncement(`${demoForms[formId].title} selected. Its sample session is separate.`)
+  }
+
+  return (
+    <section
+      aria-labelledby="demo-title"
+      className="demo-workspace"
+      id="sample-demo"
+      tabIndex={-1}
+    >
+      <div className="demo-heading">
+        <div>
+          <p className="demo-eyebrow">SAMPLE MODE · FICTIONAL DATA</p>
+          <h2 id="demo-title">Review a sample form</h2>
+          <p className="demo-intro">
+            {activeForm.description} These example sessions are isolated from
+            personal profiles; changes stay in the selected sample only.
+          </p>
+        </div>
+        <button
+          className="demo-reset"
+          onClick={resetExamples}
+          type="button"
+        >
+          Reset examples
+        </button>
+      </div>
+
+      <div className="demo-toolbar">
+        <div
+          aria-label="Choose a fictional example"
+          className="demo-example-switcher"
+          role="group"
+        >
+          {demoFormOrder.map((formId) => (
+            <button
+              aria-pressed={activeFormId === formId}
+              className="example-choice"
+              key={formId}
+              onClick={() => selectExample(formId)}
+              type="button"
+            >
+              {demoForms[formId].shortLabel}
+            </button>
+          ))}
+        </div>
+        <button
+          aria-controls="review-summary"
+          aria-expanded={summaryOpen}
+          aria-label={`Review summary, ${approvedDecisions.length} approved`}
+          className="summary-toggle"
+          onClick={() => setSummaryOpen((open) => !open)}
+          type="button"
+        >
+          Review summary
+          <span aria-hidden="true" className="summary-count">
+            {approvedDecisions.length}
+          </span>
+        </button>
+      </div>
+
+      <p aria-atomic="true" aria-live="polite" className="demo-announcement" role="status">
+        {announcement}
+      </p>
+
+      <div className="demo-overview">
+        <section aria-labelledby="source-facts-title" className="source-facts">
+          <div className="demo-section-heading">
+            <div>
+              <p className="demo-section-kicker">SOURCE</p>
+              <h3 id="source-facts-title">Sample profile</h3>
+            </div>
+            <span className="fictional-tag">Fictional</span>
+          </div>
+          <dl className="source-facts-list">
+            {(
+              ['fullName', 'email', 'institution', 'phone'] as const
+            ).map((fieldId) => (
+              <div key={fieldId}>
+                <dt>{PROFILE_FIELD_LABELS[fieldId]}</dt>
+                <dd>
+                  {activeSession.profile.values[fieldId] ?? 'Not provided'}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
+        <section
+          aria-labelledby="form-preview-title"
+          className="form-preview-card"
+          role="region"
+        >
+          <div className="demo-section-heading">
+            <div>
+              <p className="demo-section-kicker">DESTINATION</p>
+              <h3 id="form-preview-title">Form preview</h3>
+            </div>
+            <span className="draft-tag">Local draft</span>
+          </div>
+          <p className="form-preview-title">{activeForm.title}</p>
+          <dl className="form-preview-list">
+            {activeForm.fields.map(({ field }) => {
+              const decision = getDecision(activeSession, field.id)
+              const approvedValue = isApproved(decision)
+                ? decision.value
+                : undefined
+              const placeholder =
+                decision.status === 'blocked'
+                  ? 'Left blank (blocked)'
+                  : decision.status === 'skipped'
+                    ? 'Skipped by you'
+                    : 'Blank until approved'
+              return (
+                <div key={field.id}>
+                  <dt>{field.label}</dt>
+                  <dd className={approvedValue ? 'preview-value' : 'preview-empty'}>
+                    {approvedValue ?? placeholder}
+                  </dd>
+                </div>
+              )
+            })}
+          </dl>
+          <p className="preview-safety-note">
+            Only reviewed values appear here. There is no submit or download action.
+          </p>
+        </section>
+      </div>
+
+      <section aria-labelledby="review-queue-title" className="review-queue">
+        <div className="review-queue-heading">
+          <div>
+            <p className="demo-section-kicker">YOUR CHOICE</p>
+            <h3 id="review-queue-title">Review each suggestion</h3>
+          </div>
+          <span className="review-progress">
+            {approvedDecisions.length} approved · {unapprovedFields.length} still blank
+          </span>
+        </div>
+        <ol className="review-list">
+          {activeForm.fields.map((fieldFixture) => (
+            <li key={fieldFixture.field.id}>
+              <ReviewRow
+                decision={getDecision(activeSession, fieldFixture.field.id)}
+                editDraft={editDraft}
+                editing={editingFieldId === fieldFixture.field.id}
+                fieldFixture={fieldFixture}
+                onApprove={() => applyReview(fieldFixture.field.id, { type: 'approve' })}
+                onCancel={() => {
+                  setEditingFieldId(null)
+                  setAnnouncement(`Edit cancelled for ${fieldFixture.field.label}.`)
+                }}
+                onDraftChange={setEditDraft}
+                onEdit={() => startEditing(fieldFixture)}
+                onSave={(event) => {
+                  event.preventDefault()
+                  applyReview(fieldFixture.field.id, {
+                    type: 'edit-and-approve',
+                    value: editDraft,
+                  })
+                }}
+                onSkip={() => skipField(fieldFixture)}
+                onUndo={() => undoField(fieldFixture)}
+                profile={activeSession.profile}
+              />
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <aside
+        aria-labelledby="review-summary-title"
+        className="review-summary"
+        hidden={!summaryOpen}
+        id="review-summary"
+        role="region"
+      >
+        <div className="summary-heading">
+          <div>
+            <p className="demo-section-kicker">CURRENT SAMPLE ONLY</p>
+            <h3 id="review-summary-title">Review summary</h3>
+          </div>
+        </div>
+        <div className="summary-columns">
+          <section aria-labelledby="approved-items-title">
+            <h4 id="approved-items-title">
+              Approved items ({approvedDecisions.length})
+            </h4>
+            {approvedDecisions.length === 0 ? (
+              <p className="summary-empty">No items approved yet.</p>
+            ) : (
+              <ul>
+                {approvedDecisions.map((decision) => {
+                  const field = activeSession.document.fields.find(
+                    (item) => item.id === decision.targetFieldId,
+                  )
+                  if (field === undefined) {
+                    throw new Error(
+                      `Missing demo field ${decision.targetFieldId}.`,
+                    )
+                  }
+                  return (
+                    <li key={decision.targetFieldId}>
+                      <strong>{field.label}</strong>
+                      <span>{decision.value}</span>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+          <section
+            aria-labelledby="blank-items-title"
+            className="summary-missing"
+          >
+            <h4 id="blank-items-title">
+              Fields still blank ({unapprovedFields.length})
+            </h4>
+            {unapprovedFields.length === 0 ? (
+              <p className="summary-empty">Every example field is approved.</p>
+            ) : (
+              <ul>
+                {unapprovedFields.map((fieldFixture) => {
+                  const decision = getDecision(
+                    activeSession,
+                    fieldFixture.field.id,
+                  )
+                  return (
+                    <li key={fieldFixture.field.id}>
+                      <strong>{fieldFixture.field.label}</strong>
+                      <span>
+                        {decision.status === 'blocked'
+                          ? decision.reason
+                          : fieldFixture.sourceFieldId !== undefined &&
+                              activeSession.profile.values[
+                                fieldFixture.sourceFieldId
+                              ] === undefined
+                            ? 'Missing from this sample profile; no value was invented.'
+                            : decision.status === 'skipped'
+                              ? 'Skipped by you; destination remains blank.'
+                              : 'Not approved yet; destination remains blank.'}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+        </div>
+      </aside>
+    </section>
+  )
+}
+
+export default DemoWorkspace
