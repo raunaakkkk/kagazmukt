@@ -70,11 +70,55 @@
 
 - Step 02 — Data policy.
 
+## Step 02 — Data and safety rules
+
+- [x] Define schema-backed `Profile`, `FieldDescriptor`, `Candidate`, `ReviewDecision`, and `DocumentSession` models with bounded strings and explicit revisions.
+- [x] Keep profile values out of field descriptors and model inputs; preserve supplied text without numeric coercion or name splitting.
+- [x] Add a central fail-closed allowlist and prohibited-field policy for pre-match, post-match, manual mapping, and export.
+- [x] Refuse hidden, prefilled, read-only, ambiguous PIN, guardian, emergency-contact, and unsupported fields with visible reasons.
+- [x] Define review states and invalidate approvals/candidates on source, target, value, or mapping revision changes.
+- [x] Reject stale asynchronous results by session ID and revision.
+- [x] Document data flow, deletion behavior, and threats in `docs/SECURITY.md`.
+- [x] Test policy priority, ambiguous labels, duplicate labels, changed values, missing values, stale events, and approval/export gates.
+
+### Files
+
+- Added: `docs/SECURITY.md`, `src/domain/schema.ts`, `src/domain/schema.test.ts`, `src/policy/field-policy.ts`, `src/policy/field-policy.test.ts`, `src/policy/revision-policy.ts`, `src/policy/review-policy.ts`, `src/policy/review-policy.test.ts`, and `src/test-support/fixtures.ts`.
+- Updated: `package.json`, `package-lock.json`, and this status file.
+- Preserved: the existing Step 00 and Step 01 files and the local Git state.
+
+### Choices
+
+- Added Zod `4.6.7` for strict runtime validation and schema-derived TypeScript types.
+- Profile values, including phone and postal values, stay strings. Full names are never split; given/family values must be supplied separately.
+- Matching inputs contain only stable IDs, a field kind, and labels. Candidates contain field IDs, a bounded score, method, and revision stamp, never profile values.
+- A source, target, value, or mapping change conservatively resets all decisions to pending and clears candidates.
+- `docs/SECURITY.md` distinguishes the policy implemented now from future PDF parsing, model runtime, encrypted profile storage, and export controls that still need integration.
+
+### Checks
+
+- `npm.cmd run verify` — `PASS`: ESLint, TypeScript, 4 Vitest files / 40 tests, and production build all passed.
+- Step 01 baseline was rerun before changes: `npm.cmd run verify` — `PASS`.
+- Exact PowerShell verification commands:
+
+  ```powershell
+  Set-Location 'D:\KagazMukt'
+  npm.cmd run verify
+  ```
+
+### Blockers
+
+- None.
+
+### Next
+
+- Step 03 — Design.
+
 ## Checklist
 
 - [x] 00 preflight
 - [x] 01 scaffold
-- [ ] 02 data policy
+- [x] 02 data policy
 - [ ] 03 design
 - [ ] 04 demo
 - [ ] 05 profile

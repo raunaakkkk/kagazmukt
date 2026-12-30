@@ -1,0 +1,28 @@
+:root {
+  font-family:
+    "Segoe UI", "Noto Sans", "Noto Sans Devanagari", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+  color-scheme: light;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  --canvas: #f3f5f2;
+  --paper: #fff;
+  --ink: #1e302d;
+  --muted: #64736e;
+  --line: #e3e9e5;
+  --accent: #3e765e;
+  --soft-green: #e9f2ec;
+}
+
+body {
+  margin: 0;
+  min-width: 20rem;
+  min-height: 100vh;
+}
+
+#root {
+  min-height: 100vh;
+}

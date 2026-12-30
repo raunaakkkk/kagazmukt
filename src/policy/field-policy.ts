@@ -1,0 +1,324 @@
+import {
+  CandidateSchema,
+  DocumentSessionSchema,
+  FieldDescriptorSchema,
+  ModelFieldInputSchema,
+  PROFILE_FIELD_LABELS,
+  ProfileFieldIdSchema,
+  type FieldDescriptor,
+  type ModelFieldInput,
+  type ProfileFieldId,
+} from '../domain/schema'
+import { isCurrentAsyncResult } from './revision-policy'
+
+export type FieldPolicyResult =
+  | { allowed: true; profileFieldId: ProfileFieldId }
+  | { allowed: false; code: PolicyBlockCode; reason: string }
+
+export type PolicyBlockCode =
+  | 'invalid-input'
+  | 'hidden'
+  | 'prefilled'
+  | 'read-only'
+  | 'prohibited'
+  | 'ambiguous-pin'
+  | 'unsupported'
+  | 'stale-result'
+  | 'unknown-target'
+  | 'mapping-mismatch'
+
+export type ModelInputResult =
+  | { allowed: true; input: ModelFieldInput }
+  | { allowed: false; code: PolicyBlockCode; reason: string }
+
+const prohibitedLabelRules: ReadonlyArray<{
+  pattern: RegExp
+  reason: string
+}> = [
+  {
+    pattern:
+      /\b(?:password|passphrase|credentials?|secret|username|login credential|authentication token|auth token)\b/i,
+    reason: 'Credentials and authentication secrets are not supported.',
+  },
+  {
+    pattern:
+      /\b(?:otp|one[ -]?time (?:password|code|pin)|verification code|security code|two factor|2fa|mfa)\b/i,
+    reason: 'One-time and authentication codes are not supported.',
+  },
+  {
+    pattern:
+      /\b(?:atm|upi|card|transaction|security|login|authentication|payment) pin\b|\bpin (?:for|to) (?:login|payment|authentication)\b/i,
+    reason: 'Authentication PINs are not supported.',
+  },
+  {
+    pattern:
+      /\b(?:bank|account|routing|sort code|ifsc|upi|payment|credit card|debit card|card number|cvv|cvc|iban|swift|bic|atm)\b/i,
+    reason: 'Financial and payment fields are not supported.',
+  },
+  {
+    pattern:
+      /\b(?:aadhaar|aadhar|pan|passport|social security|ssn|national id|government id|voter id|driver(?:s)? (?:license|licence)|tax id|identity(?: number)?|identifier|identification number|id number|id no|(?:student|application|registration|institution|membership|customer) id)\b/i,
+    reason: 'Identity and other identifier fields are not supported.',
+  },
+  {
+    pattern:
+      /\b(?:health|medical|diagnosis|disability|medication|blood group|blood type|allergy|treatment|physician)\b/i,
+    reason: 'Health and medical fields are not supported.',
+  },
+  {
+    pattern:
+      /\b(?:signature|sign here|signed by|declaration|consent|attestation|attest|certification|certify|i agree|terms and conditions|legal approval|authorization)\b/i,
+    reason: 'Signatures, declarations, consent, and certification are not supported.',
+  },
+  {
+    pattern:
+      /\b(?:guardian|emergency contact|parent|father|mother|spouse|partner|next of kin|relationship)\b/i,
+    reason: 'Guardian, relationship, and emergency-contact fields stay blank.',
+  },
+]
+
+export function evaluateFieldPolicy(
+  field: FieldDescriptor,
+): FieldPolicyResult {
+  if (field.isHidden) {
+    return blocked('hidden', 'Hidden fields are not supported.')
+  }
+  if (field.isPrefilled) {
+    return blocked('prefilled', 'Prefilled fields are not supported.')
+  }
+  if (field.isReadOnly) {
+    return blocked('read-only', 'Read-only fields are not supported.')
+  }
+
+  const label = normalizeLabel(field.label)
+  for (const rule of prohibitedLabelRules) {
+    if (rule.pattern.test(label)) {
+      return blocked('prohibited', rule.reason)
+    }
+  }
+
+  if (/\bpin(?: code)?\b/i.test(label) && !hasPostalContext(label)) {
+    return blocked(
+      'ambiguous-pin',
+      'PIN is ambiguous; only a clearly labelled postal PIN code is supported.',
+    )
+  }
+
+  const profileFieldId = supportedFieldForLabel(label)
+  if (profileFieldId === undefined) {
+    return blocked(
+      'unsupported',
+      'This field is not in the supported ordinary-administration allowlist.',
+    )
+  }
+
+  return { allowed: true, profileFieldId }
+}
+
+export function evaluateUntrustedField(
+  fieldInput: unknown,
+): FieldPolicyResult {
+  const parsedField = FieldDescriptorSchema.safeParse(fieldInput)
+  if (!parsedField.success) {
+    return blocked('invalid-input', 'The field descriptor is invalid.')
+  }
+
+  return evaluateFieldPolicy(parsedField.data)
+}
+
+export function prepareDocumentModelInput(
+  fieldInput: unknown,
+): ModelInputResult {
+  const parsedField = FieldDescriptorSchema.safeParse(fieldInput)
+  if (!parsedField.success) {
+    return blocked('invalid-input', 'The field descriptor is invalid.')
+  }
+
+  const policy = evaluateFieldPolicy(parsedField.data)
+  if (!policy.allowed) {
+    return policy
+  }
+
+  const parsedInput = ModelFieldInputSchema.safeParse({
+    id: parsedField.data.id,
+    kind: 'document',
+    label: parsedField.data.label,
+  })
+  if (!parsedInput.success) {
+    return blocked('invalid-input', 'The model field input is invalid.')
+  }
+
+  return { allowed: true, input: parsedInput.data }
+}
+
+export function prepareProfileModelInput(
+  fieldIdInput: unknown,
+): ModelInputResult {
+  const parsedFieldId = ProfileFieldIdSchema.safeParse(fieldIdInput)
+  if (!parsedFieldId.success) {
+    return blocked('invalid-input', 'The profile field ID is invalid.')
+  }
+
+  const parsedInput = ModelFieldInputSchema.safeParse({
+    id: parsedFieldId.data,
+    kind: 'profile',
+    label: PROFILE_FIELD_LABELS[parsedFieldId.data],
+  })
+  if (!parsedInput.success) {
+    return blocked('invalid-input', 'The model field input is invalid.')
+  }
+
+  return { allowed: true, input: parsedInput.data }
+}
+
+export function validateCandidate(
+  sessionInput: unknown,
+  candidateInput: unknown,
+): FieldPolicyResult {
+  const parsedSession = DocumentSessionSchema.safeParse(sessionInput)
+  const parsedCandidate = CandidateSchema.safeParse(candidateInput)
+  if (!parsedSession.success || !parsedCandidate.success) {
+    return blocked('invalid-input', 'The matching result is invalid.')
+  }
+
+  const { data: session } = parsedSession
+  const { data: candidate } = parsedCandidate
+  if (!isCurrentAsyncResult(session, candidate.stamp)) {
+    return blocked(
+      'stale-result',
+      'This suggestion is out of date. Run matching again.',
+    )
+  }
+
+  const targetField = session.fields.find(
+    (field) => field.id === candidate.targetFieldId,
+  )
+  if (targetField === undefined) {
+    return blocked('unknown-target', 'The suggested document field no longer exists.')
+  }
+
+  const policy = evaluateFieldPolicy(targetField)
+  if (!policy.allowed) {
+    return policy
+  }
+  if (policy.profileFieldId !== candidate.sourceFieldId) {
+    return blocked(
+      'mapping-mismatch',
+      'The suggestion does not match the supported field category.',
+    )
+  }
+
+  return policy
+}
+
+export function validateManualMapping(
+  fieldInput: unknown,
+  profileFieldIdInput: unknown,
+): FieldPolicyResult {
+  const parsedField = FieldDescriptorSchema.safeParse(fieldInput)
+  const parsedProfileFieldId = ProfileFieldIdSchema.safeParse(
+    profileFieldIdInput,
+  )
+  if (!parsedField.success || !parsedProfileFieldId.success) {
+    return blocked('invalid-input', 'The manual mapping is invalid.')
+  }
+
+  const policy = evaluateFieldPolicy(parsedField.data)
+  if (!policy.allowed) {
+    return policy
+  }
+  if (policy.profileFieldId !== parsedProfileFieldId.data) {
+    return blocked(
+      'mapping-mismatch',
+      `This label only supports the ${policy.profileFieldId} profile field.`,
+    )
+  }
+
+  return policy
+}
+
+function supportedFieldForLabel(label: string): ProfileFieldId | undefined {
+  if (
+    /^(?:expected graduation year|expected year of graduation|anticipated graduation year|graduation year expected)$/.test(
+      label,
+    )
+  ) {
+    return 'expectedGraduationYear'
+  }
+  if (/^(?:full name|applicant name|student name|name)$/.test(label)) {
+    return 'fullName'
+  }
+  if (/^(?:given name|first name)$/.test(label)) {
+    return 'givenName'
+  }
+  if (/^(?:family name|last name|surname)$/.test(label)) {
+    return 'familyName'
+  }
+  if (/^(?:e mail|email|email address)$/.test(label)) {
+    return 'email'
+  }
+  if (/^(?:phone|phone number|telephone|telephone number|mobile|mobile number)$/.test(label)) {
+    return 'phone'
+  }
+  if (/^(?:address line 1|address line one|street address line 1)$/.test(label)) {
+    return 'addressLine1'
+  }
+  if (/^(?:address line 2|address line two|street address line 2)$/.test(label)) {
+    return 'addressLine2'
+  }
+  if (/^city$/.test(label)) {
+    return 'city'
+  }
+  if (/^(?:state|region|state region|state or region|province)$/.test(label)) {
+    return 'region'
+  }
+  if (
+    /^(?:postal code|post code|postcode|zip|zip code|postal pin code|pin code postal|pincode)$/.test(
+      label,
+    )
+  ) {
+    return 'postalCode'
+  }
+  if (/^(?:country|country region|nation)$/.test(label)) {
+    return 'country'
+  }
+  if (
+    /^(?:institution|institution name|school|school name|college|college name|university|university name)$/.test(
+      label,
+    )
+  ) {
+    return 'institution'
+  }
+  if (
+    /^(?:programme|program|programme of study|program of study|course of study)$/.test(
+      label,
+    )
+  ) {
+    return 'programme'
+  }
+  if (/^(?:study year|year of study|current year of study)$/.test(label)) {
+    return 'studyYear'
+  }
+
+  return undefined
+}
+
+function hasPostalContext(label: string): boolean {
+  return /\b(?:postal|post code|postcode|zip|pincode)\b/i.test(label)
+}
+
+function normalizeLabel(label: string): string {
+  return label
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\p{P}\p{S}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function blocked(
+  code: PolicyBlockCode,
+  reason: string,
+): { allowed: false; code: PolicyBlockCode; reason: string } {
+  return { allowed: false, code, reason }
+}

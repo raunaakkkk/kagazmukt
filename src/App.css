@@ -1,0 +1,142 @@
+.page-shell {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 100svh;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: min(100% - 3rem, 72rem);
+  margin-inline: auto;
+  padding-block: 1.5rem;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7rem;
+  color: inherit;
+  font-size: 1rem;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+}
+
+.brand-mark {
+  display: grid;
+  width: 2rem;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 0.65rem;
+  background: var(--ink);
+  color: white;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.topbar-note {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.welcome {
+  display: grid;
+  place-items: center;
+  padding: 2rem 1.5rem 5rem;
+}
+
+.welcome-card {
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 43rem);
+  overflow: hidden;
+  padding: clamp(2rem, 7vw, 5rem);
+  border: 1px solid var(--line);
+  border-radius: 1.6rem;
+  background: var(--paper);
+  box-shadow: 0 1.5rem 5rem rgb(28 43 40 / 8%);
+}
+
+.welcome-card::after {
+  position: absolute;
+  z-index: -1;
+  top: -8rem;
+  right: -9rem;
+  width: 19rem;
+  aspect-ratio: 1;
+  border: 1px solid rgb(76 121 101 / 11%);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 2rem rgb(76 121 101 / 3%),
+    0 0 0 4rem rgb(76 121 101 / 2%);
+  content: '';
+}
+
+.eyebrow {
+  margin: 0 0 1.4rem;
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 720;
+  letter-spacing: 0.13em;
+}
+
+.welcome-card h1 {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(2.6rem, 8vw, 4.4rem);
+  font-weight: 650;
+  letter-spacing: -0.065em;
+  line-height: 1;
+}
+
+.welcome-copy {
+  max-width: 29rem;
+  margin: 1.5rem 0 0;
+  color: var(--muted);
+  font-size: clamp(1rem, 2.4vw, 1.15rem);
+  line-height: 1.7;
+}
+
+.review-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 2.3rem 0 0;
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 620;
+}
+
+.review-mark {
+  display: grid;
+  width: 1.5rem;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--soft-green);
+}
+
+.review-mark span {
+  width: 0.45rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+@media (max-width: 34rem) {
+  .topbar {
+    width: min(100% - 2rem, 72rem);
+    padding-block: 1.1rem;
+  }
+
+  .topbar-note {
+    max-width: 8rem;
+    text-align: right;
+  }
+
+  .welcome {
+    padding-inline: 1rem;
+  }
+}
