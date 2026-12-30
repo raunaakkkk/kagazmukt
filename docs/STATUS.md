@@ -1,0 +1,96 @@
+# Build status
+
+## Step 00 — Preflight
+
+- [x] Verify the opened root is exactly `D:\KagazMukt`.
+- [x] Check root and parent filenames, including hidden entries; the project root was empty.
+- [x] Check for a parent Git repository; none existed.
+- [x] Check Git, Node, and npm: Git `2.53.0.windows.2`, Node `v24.19.0`, npm `11.17.0`.
+- [x] Initialize an independent local Git repository on `main`; no remote was added.
+- [x] Create `AGENTS.md`, `docs/PRODUCT.md`, and this status file.
+- [x] Verify all three documents exist and the normalized Git root is `D:\KagazMukt`.
+
+### Choices
+
+- Keep the installed Node 24 LTS line. It is supported and its installed version meets Vite's current Node requirement (`20.19+` or `22.12+`). Recheck the Vite guide when scaffolding.
+- No app scaffold, dependencies, personal data, or external services were added in this step.
+- References: [Node.js release schedule](https://nodejs.org/en/about/previous-releases) and [Vite getting started](https://vite.dev/guide/).
+
+### Checks
+
+- Commands run: `git --version`, `node --version`, `npm.cmd --version`, `git rev-parse --show-toplevel`, `git init --initial-branch=main`.
+- Result: `PASS`. The final Git-root check normalizes Git's slash-formatted output and matches `D:\KagazMukt`; all three required files exist.
+
+### Blockers
+
+- None.
+
+### Outcome
+
+- Step 01 was started only after the user requested it.
+
+## Step 01 — Scaffold the website
+
+- [x] Generate React + TypeScript with Vite in an isolated temporary child; copy only selected files and remove that child afterward.
+- [x] Preserve the Step 00 documents and the existing local Git repository.
+- [x] Pin compatible dependencies and generate `package-lock.json`.
+- [x] Enable strict TypeScript and `noUncheckedIndexedAccess`.
+- [x] Configure ESLint, Vitest, jsdom, and Testing Library.
+- [x] Add an accessible KagazMukt first screen and a passing render test.
+- [x] Add the requested npm scripts, loopback-only dev/preview hosts, README, and ignore rules.
+- [x] Run full verification and open the local page to confirm its URL and title.
+
+### Files
+
+- Added: `.gitignore`, `README.md`, `eslint.config.js`, `index.html`, `package.json`, `package-lock.json`, `tsconfig.app.json`, `tsconfig.json`, `tsconfig.node.json`, `vite.config.ts`, `src/App.css`, `src/App.test.tsx`, `src/App.tsx`, `src/index.css`, and `src/main.tsx`.
+- Updated: `docs/STATUS.md`.
+- Preserved: `AGENTS.md` and `docs/PRODUCT.md`.
+
+### Choices
+
+- Used the installed Node.js LTS `v24.19.0` and npm `11.17.0`; declared minimum engines `>=24.19.0` and `>=11.17.0`.
+- Pinned React `19.3.1`, Vite `8.4.6`, TypeScript `6.0.3`, ESLint `10.17.0`, Vitest `5.1.2`, jsdom `31.3.0`, and Testing Library `16.3.3`, with exact compatible versions for their supporting packages. TypeScript 6 is used because the selected typescript-eslint release supports TypeScript `<6.1.0`.
+- Vite development and preview bind to `127.0.0.1`. No test-only route or starter logo remains.
+- Private document extensions, encrypted profile exports, local environment files, generated output, browser test traces, and editor caches are ignored. Synthetic fixture generators remain trackable.
+- Playwright remains planned for the end-to-end testing step.
+
+### Checks
+
+- `npm.cmd run verify` — `PASS`: ESLint, TypeScript check, 1 Vitest file / 1 test, and production build all passed.
+- Started with `npm.cmd run dev -- --host 127.0.0.1 --port 5173`.
+- Browser check — `PASS`: `http://127.0.0.1:5173/`, title `KagazMukt | Paperwork, made lighter`, and the KagazMukt heading rendered.
+- The development server is running; stop it with `Ctrl+C` in its PowerShell window.
+- The temporary `.step01-scaffold` child was removed after selective copying.
+
+### Blockers
+
+- None.
+
+### Next
+
+- Step 02 — Data policy.
+
+## Checklist
+
+- [x] 00 preflight
+- [x] 01 scaffold
+- [ ] 02 data policy
+- [ ] 03 design
+- [ ] 04 demo
+- [ ] 05 profile
+- [ ] 06 encrypted file
+- [ ] 07 PDF intake
+- [ ] 08 fields
+- [ ] 09 matching
+- [ ] 10 on-device AI
+- [ ] 11 review
+- [ ] 12 export
+- [ ] 13 source import
+- [ ] 14 polish
+- [ ] 15 security
+- [ ] 16 end-to-end tests
+- [ ] 17 release build
+- [ ] 18 staging
+- [ ] 19 production
+
+Optional 20–22 are separate extension work.

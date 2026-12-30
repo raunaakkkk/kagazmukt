@@ -1,0 +1,68 @@
+# Dependencies and generated output
+node_modules/
+dist/
+dist-ssr/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Local environment and app state
+.env*
+!.env.example
+*.local
+.credentials/
+credentials.local/
+secrets.local/
+*.secret
+*.secret.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+private-documents/
+private/
+uploads/
+profiles/
+*.kagazmukt-profile
+*.profile.enc
+*.age
+
+# Personal documents; create synthetic test inputs from tracked generators.
+*.pdf
+*.doc
+*.docx
+*.odt
+*.rtf
+
+# Browser test output
+playwright-report/
+test-results/
+blob-report/
+*.trace.zip
+
+# Downloaded models and local model caches. Keep manifests in models/ tracked.
+model-downloads/
+model-cache/
+models/downloads/
+models/cache/
+.cache/models/
+
+# Logs and editor caches
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+.history/
+.idea/
+.eslintcache
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.swn
+.vscode/*.log
