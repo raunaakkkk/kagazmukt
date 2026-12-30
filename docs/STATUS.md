@@ -114,12 +114,57 @@
 
 - Step 03 — Design.
 
+## Step 03 — Design the first screen
+
+- [x] Replace the placeholder with an original, responsive KagazMukt visual identity using warm paper, deep ink, teal actions, and restrained amber review status.
+- [x] Add reusable color, spacing, radius, focus, and type tokens with a system-font stack and reduced-motion support.
+- [x] Add the requested headline, one-line workflow, primary sample action, and quiet privacy link.
+- [x] Show a fictional application preview with source, destination, suggested mapping, and an explicit "Needs your review" decision after opening the sample.
+- [x] Add a concise accessible privacy panel that distinguishes current behavior from features not yet implemented.
+- [x] Test both actions, status announcements, keyboard Escape, and focus return.
+- [x] Inspect desktop and phone layouts in the browser and fix narrow-screen horizontal overflow.
+
+### Files
+
+- Updated: `src/App.tsx`, `src/App.css`, `src/index.css`, `src/App.test.tsx`, and this status file.
+- No dependencies added.
+
+### Choices
+
+- Used local system font fallbacks, including Noto Sans and Noto Sans Devanagari; no remote font or script was added.
+- Sample details remain fictional and are revealed only after "Try a sample". The preview marks the value as needing review and does not present an approval action or submission control.
+- The privacy panel says only that the current screen needs no account and stores no personal information. It explicitly notes that PDF handling, reusable profiles, and on-device matching are not implemented yet.
+- The privacy link expands a region, moves focus to its heading, closes with Escape or its Close button, and returns focus to the link.
+- Removed the fixed 320px minimum width after browser inspection found horizontal overflow when the desktop browser reserved a scrollbar at a 320px viewport.
+
+### Checks
+
+- `npm.cmd run verify` — `PASS`: ESLint, TypeScript, 4 Vitest files / 42 tests, and production build all passed.
+- Browser — `PASS`: title and sample flow inspected at 1440px desktop and 390px phone widths; the one-column phone layout and two-column desktop layout rendered without horizontal overflow.
+- Browser — `PASS`: the 320px narrow viewport, including the open privacy panel, had no horizontal overflow.
+- Keyboard — `PASS`: Tab moved from the sample button to the privacy link; Enter opened the panel and focused its heading; Escape closed it and returned focus to the link. Reduced-motion emulation reduced the primary action transition to `0.01ms`.
+- Not tested: physical mobile devices, other browser engines, and assistive-technology screen-reader output.
+- Exact PowerShell verification commands:
+
+  ```powershell
+  Set-Location 'D:\KagazMukt'
+  npm.cmd run verify
+  ```
+
+### Blockers
+
+- None.
+
+### Next
+
+- Step 04 — Demo.
+
 ## Checklist
 
 - [x] 00 preflight
 - [x] 01 scaffold
 - [x] 02 data policy
-- [ ] 03 design
+- [x] 03 design
 - [ ] 04 demo
 - [ ] 05 profile
 - [ ] 06 encrypted file
