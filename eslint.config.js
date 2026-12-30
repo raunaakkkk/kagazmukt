@@ -10,6 +10,7 @@ export default tseslint.config(
       'coverage/**',
       'test-results/**',
       'playwright-report/**',
+      '.github/modernize/.runtime/**',
     ],
   },
   eslint.configs.recommended,

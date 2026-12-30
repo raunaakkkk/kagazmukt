@@ -16,6 +16,8 @@ it('opens the sample with the keyboard and reviews an explicit example mapping',
 
   const trySample = screen.getByRole('link', { name: 'Try a sample' })
   await user.tab()
+  await user.tab()
+  await user.tab()
   expect(document.activeElement).toBe(trySample)
   await user.keyboard('{Enter}')
 

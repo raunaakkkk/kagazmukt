@@ -1,12 +1,22 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import './App.css'
 import DemoWorkspace from './demo/DemoWorkspace'
+import ProfileWorkspace from './profile/ProfileWorkspace'
+import { usePrivateSession } from './profile/usePrivateSession'
 
 function App() {
   const [privacyOpen, setPrivacyOpen] = useState(false)
+  const [profileViewOpen, setProfileViewOpen] = useState(false)
+  const [clearConfirmationOpen, setClearConfirmationOpen] = useState(false)
+  const [clearAnnouncement, setClearAnnouncement] = useState('')
+  const privateSession = usePrivateSession()
   const privacyLinkRef = useRef<HTMLAnchorElement>(null)
   const privacyHeadingRef = useRef<HTMLHeadingElement>(null)
+  const clearCancelRef = useRef<HTMLButtonElement>(null)
+  const clearConfirmRef = useRef<HTMLButtonElement>(null)
+  const clearTriggerRef = useRef<HTMLElement | null>(null)
   const wasPrivacyOpen = useRef(false)
+  const wasClearConfirmationOpen = useRef(false)
 
   useEffect(() => {
     if (privacyOpen) {
@@ -18,17 +28,97 @@ function App() {
     wasPrivacyOpen.current = privacyOpen
   }, [privacyOpen])
 
+  useEffect(() => {
+    if (clearConfirmationOpen) {
+      clearCancelRef.current?.focus()
+    } else if (wasClearConfirmationOpen.current) {
+      clearTriggerRef.current?.focus()
+    }
+
+    wasClearConfirmationOpen.current = clearConfirmationOpen
+  }, [clearConfirmationOpen])
+
   function handlePrivacyKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key === 'Escape' && privacyOpen) {
       setPrivacyOpen(false)
     }
+    if (event.key === 'Escape' && clearConfirmationOpen) {
+      setClearConfirmationOpen(false)
+    }
+    if (event.key === 'Tab' && clearConfirmationOpen) {
+      const cancelButton = clearCancelRef.current
+      const confirmButton = clearConfirmRef.current
+      if (
+        cancelButton !== null &&
+        confirmButton !== null &&
+        ((event.shiftKey && document.activeElement === cancelButton) ||
+          (!event.shiftKey && document.activeElement === confirmButton))
+      ) {
+        event.preventDefault()
+        const targetButton = event.shiftKey ? confirmButton : cancelButton
+        targetButton.focus()
+      }
+    }
+  }
+
+  function requestClearSession() {
+    setClearAnnouncement('')
+    if (privateSession.hasPrivateWork) {
+      clearTriggerRef.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null
+      setClearConfirmationOpen(true)
+      return
+    }
+
+    privateSession.clearSession()
+    setClearAnnouncement('The empty private session was reset.')
+  }
+
+  function confirmClearSession() {
+    privateSession.clearSession()
+    privateSession.revealPrivateValues()
+    setClearConfirmationOpen(false)
+    setClearAnnouncement(
+      'Private profile and form state cleared. A new empty session is ready.',
+    )
+  }
+
+  function leavePrivateWorkspace() {
+    privateSession.hidePrivateValues()
+    setProfileViewOpen(false)
   }
 
   return (
     <div className="app-shell">
       <header className="topbar">
         <span className="wordmark">KagazMukt</span>
-        <p className="topbar-note">A calmer way to handle paperwork</p>
+        <div className="topbar-tools">
+          <p className="topbar-note">A calmer way to handle paperwork</p>
+          <nav aria-label="Main navigation" className="app-navigation">
+            <button
+              aria-current={!profileViewOpen ? 'page' : undefined}
+              className="navigation-button"
+              onClick={leavePrivateWorkspace}
+              type="button"
+            >
+              Try a sample
+            </button>
+            <button
+              aria-current={profileViewOpen ? 'page' : undefined}
+              className="navigation-button"
+              onClick={() => {
+                privateSession.revealPrivateValues()
+                setPrivacyOpen(false)
+                setProfileViewOpen(true)
+              }}
+              type="button"
+            >
+              My profile
+            </button>
+          </nav>
+        </div>
       </header>
 
       <main
@@ -36,7 +126,11 @@ function App() {
         id="main"
         onKeyDown={handlePrivacyKeyDown}
       >
-        <section className="workspace" aria-labelledby="hero-title">
+        <section
+          aria-labelledby="hero-title"
+          className="workspace"
+          hidden={profileViewOpen}
+        >
           <div className="hero-copy">
             <p className="eyebrow">PAPERWORK, MADE LIGHTER</p>
             <h1 id="hero-title">Fill the form. Skip the retyping.</h1>
@@ -62,11 +156,58 @@ function App() {
               >
                 How privacy works
               </a>
+              <button
+                className="profile-link"
+                onClick={() => {
+                  privateSession.revealPrivateValues()
+                  setPrivacyOpen(false)
+                  setProfileViewOpen(true)
+                }}
+                type="button"
+              >
+                Create a private profile
+              </button>
             </div>
-
           </div>
           <DemoWorkspace />
         </section>
+
+        <div className="private-workspace-shell">
+          <div
+            aria-hidden={privateSession.isCurtained || undefined}
+            className="private-workspace-content"
+            hidden={!profileViewOpen}
+            inert={privateSession.isCurtained}
+          >
+            <ProfileWorkspace
+              onDraftHasChanges={privateSession.setDraftHasChanges}
+              onHidePrivateValues={privateSession.hidePrivateValues}
+              onRequestClear={requestClearSession}
+              onSave={privateSession.saveProfile}
+              profile={privateSession.profile}
+            />
+          </div>
+          {profileViewOpen && privateSession.isCurtained && (
+            <section
+              aria-label="Privacy curtain"
+              className="privacy-curtain"
+              role="region"
+            >
+              <strong>Private workspace hidden</strong>
+              <p>
+                Profile values are covered. Reveal them only when you are ready
+                to continue on this device.
+              </p>
+              <button
+                className="curtain-button"
+                onClick={privateSession.revealPrivateValues}
+                type="button"
+              >
+                Show private workspace
+              </button>
+            </section>
+          )}
+        </div>
 
         <aside
           aria-labelledby="privacy-title"
@@ -81,10 +222,11 @@ function App() {
               Privacy, in plain language
             </h2>
             <p>
-              This screen needs no account and stores no personal information.
-              The example uses fictional details and stays in this browser. PDF
-              handling, reusable profiles, and on-device matching are not
-              implemented yet.
+              The fictional sample and your private profile use separate
+              in-memory state. Profile details are not written to browser
+              storage or added to URLs by this app. Browser behaviour and
+              extensions can still expose information. PDF handling, matching,
+              and encrypted profile files are not implemented yet.
             </p>
           </div>
           <button
@@ -95,6 +237,72 @@ function App() {
             Close
           </button>
         </aside>
+
+        {clearAnnouncement && (
+          <p aria-live="polite" className="sr-only" role="status">
+            {clearAnnouncement}
+          </p>
+        )}
+
+        {privateSession.sessionExpired && (
+          <p aria-live="polite" className="session-expired-notice" role="status">
+            Your private session expired after 15 minutes without activity.
+            Profile and unsaved form work were cleared.
+          </p>
+        )}
+
+        {privateSession.inactivityWarning && privateSession.hasPrivateWork && (
+          <section
+            aria-labelledby="inactivity-warning-title"
+            className="session-warning"
+            role="alert"
+          >
+            <h2 id="inactivity-warning-title">This private session is inactive</h2>
+            <p>
+              The profile and unsaved edits will be cleared in one minute.
+              Continue now to keep working in this tab.
+            </p>
+            <button onClick={privateSession.continueSession} type="button">
+              Continue session
+            </button>
+          </section>
+        )}
+
+        {clearConfirmationOpen && (
+          <div className="clear-confirmation-backdrop">
+            <section
+              aria-labelledby="clear-confirmation-title"
+              aria-modal="true"
+              className="clear-confirmation"
+              role="alertdialog"
+            >
+              <h2 id="clear-confirmation-title" tabIndex={-1}>
+                Clear this private session?
+              </h2>
+              <p>
+                This removes the profile and unsaved work from the current app
+                state. This cannot be undone. Nothing is saved for recovery.
+              </p>
+              <div className="clear-confirmation-actions">
+                <button
+                  onClick={() => setClearConfirmationOpen(false)}
+                  ref={clearCancelRef}
+                  type="button"
+                >
+                  Keep working
+                </button>
+                <button
+                  className="confirm-clear"
+                  onClick={confirmClearSession}
+                  ref={clearConfirmRef}
+                  type="button"
+                >
+                  Clear session
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
       </main>
 
       <footer className="page-footer">

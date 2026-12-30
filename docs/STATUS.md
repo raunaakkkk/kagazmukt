@@ -205,6 +205,58 @@
 
 - Step 05 — Profile.
 
+## Step 05 — Create the reusable profile
+
+- [x] Add an accessible “My profile” screen with contact, address, and optional education groups using the approved profile schema.
+- [x] Validate values after interaction and before saving; provide an error summary that focuses the invalid field.
+- [x] Preserve international text, Unicode, long names, phone text, and postal-code leading zeroes; include a fictional India address example without a country-specific format requirement.
+- [x] Keep the private profile separate from both fictional demo sessions and in application memory only.
+- [x] Advance profile/session revisions on changed values, clear candidate work, and invalidate previous approvals.
+- [x] Add a privacy curtain, confirmed session clearing, generic unload warning, page-hide clearing, and a 14-minute warning before the default 15-minute inactivity expiry.
+- [x] Clear form state and reject stale async results on session reset or profile changes.
+- [x] Test optional/missing values, maximum-length names, leading zeroes, Unicode, sample isolation, validation, invalidated approvals, inactivity, page restoration, and deletion.
+- [x] Verify profile values are not written to browser storage or placed in URLs/history state.
+
+### Files
+
+- Added: `src/profile/ProfileWorkspace.tsx`, `src/profile/ProfileWorkspace.css`, `src/profile/ProfileWorkspace.test.tsx`, `src/profile/private-session-state.ts`, `src/profile/private-session-state.test.ts`, `src/profile/usePrivateSession.ts`, and `src/profile/usePrivateSession.test.tsx`.
+- Updated: `src/App.tsx`, `src/App.css`, `src/App.test.tsx`, `eslint.config.js`, `docs/SECURITY.md`, and this status file.
+- No dependencies added.
+
+### Choices
+
+- Kept a real private workspace separate from fictional demo sessions. This step does not pretend a PDF or form is open; local PDF intake and field suggestions remain future work.
+- Profile values, draft fields, and private form state remain in React memory. No app storage, URL/query data, history state, telemetry, logs, value-bearing error text, or generated filenames were added.
+- Any profile value change increments revisions, clears candidates, and resets review decisions to pending. Clear, page hide, and expiry increment the session revision and remove profile and form state.
+- The inactivity warning appears at 14 minutes and offers “Continue session”; absent activity, clearing happens at 15 minutes. A privacy curtain covers the private screen on request and when the page is hidden.
+- `autocomplete="off"` and disabled spell-check are best-effort browser hints, not a guarantee against browser settings or extensions. The UI states this limitation.
+- Excluded only the workspace-generated `.github/modernize/.runtime/` subtree from ESLint discovery after it caused unrelated lint errors; it is not application source.
+
+### Checks
+
+- `npm.cmd run verify` — `PASS`: ESLint, TypeScript, 7 Vitest files / 57 tests, and production build all passed.
+- Profile tests cover optional empty data; 500-character and rejected 501-character names; Unicode and leading-zero preservation; independent demo data; validation and error focus; revision invalidation; storage, URL, and history checks; confirmation, curtain, deletion, inactivity warning/expiry/continue, pagehide, and persisted-page restoration.
+- Browser — `PASS`: profile screen rendered at 320px, 390px, and 1440px with no horizontal overflow. A synthetic profile was saved, curtained/revealed, confirmed cleared, and its visible fields became empty.
+- Browser — `PASS`: navigating away and returning did not restore a saved synthetic profile; its fields were empty and the profile value was absent from the URL.
+- Browser — `PASS`: page title remained `KagazMukt | Paperwork, made lighter`; the profile stayed on the same URL.
+- Exact PowerShell verification commands:
+
+  ```powershell
+  Set-Location 'D:\KagazMukt'
+  npm.cmd run verify
+  npm.cmd run dev
+  ```
+
+- Not tested: a full automated Playwright E2E suite, physical devices, other browser engines, and screen-reader output. The browser-debug helper could not launch its separate Chromium binary; the existing integrated browser was used for the manual UI checks instead.
+
+### Blockers
+
+- None for Step 05. Profile values remain memory-only; user-controlled encrypted profile files are Step 06.
+
+### Next
+
+- Step 06 — Encrypted profile file.
+
 ## Checklist
 
 - [x] 00 preflight
@@ -212,7 +264,7 @@
 - [x] 02 data policy
 - [x] 03 design
 - [x] 04 demo
-- [ ] 05 profile
+- [x] 05 profile
 - [ ] 06 encrypted file
 - [ ] 07 PDF intake
 - [ ] 08 fields
