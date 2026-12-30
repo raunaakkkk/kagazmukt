@@ -184,6 +184,7 @@ function App() {
               onHidePrivateValues={privateSession.hidePrivateValues}
               onRequestClear={requestClearSession}
               onSave={privateSession.saveProfile}
+              onReplaceProfile={privateSession.saveProfile}
               profile={privateSession.profile}
             />
           </div>
@@ -225,8 +226,10 @@ function App() {
               The fictional sample and your private profile use separate
               in-memory state. Profile details are not written to browser
               storage or added to URLs by this app. Browser behaviour and
-              extensions can still expose information. PDF handling, matching,
-              and encrypted profile files are not implemented yet.
+              extensions can still expose information. You can explicitly save
+              or open a locally encrypted profile file; KagazMukt does not
+              recover a lost passphrase. PDF handling and matching are not
+              implemented yet.
             </p>
           </div>
           <button

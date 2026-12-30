@@ -9,10 +9,42 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from '../App'
+import type {
+  ProfileCryptoRequest,
+  ProfileCryptoResponse,
+} from './profile-crypto-messages'
+
+const profileWorkers: FakeProfileWorker[] = []
+
+class FakeProfileWorker {
+  onmessage: ((event: MessageEvent<ProfileCryptoResponse>) => void) | null = null
+  onerror: ((event: ErrorEvent) => void) | null = null
+  onmessageerror: ((event: MessageEvent) => void) | null = null
+  request: ProfileCryptoRequest | undefined
+  terminated = false
+
+  constructor() {
+    profileWorkers.push(this)
+  }
+
+  postMessage(message: ProfileCryptoRequest) {
+    this.request = message
+  }
+
+  terminate() {
+    this.terminated = true
+  }
+
+  respond(response: ProfileCryptoResponse) {
+    this.onmessage?.(new MessageEvent('message', { data: response }))
+  }
+}
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  profileWorkers.splice(0)
 })
 
 function inputValue(label: string): string {
@@ -187,4 +219,249 @@ it('warns before navigation would discard an in-memory profile', async () => {
   const unloadEvent = new Event('beforeunload', { cancelable: true })
   window.dispatchEvent(unloadEvent)
   expect(unloadEvent.defaultPrevented).toBe(true)
+})
+
+it('downloads only encrypted bytes under a neutral filename', async () => {
+  vi.stubGlobal('Worker', FakeProfileWorker)
+  const startingUrl = window.location.href
+  const startingHistoryState = window.history.state
+  const localStorageWrite = vi.spyOn(window.localStorage, 'setItem')
+  const sessionStorageWrite = vi.spyOn(window.sessionStorage, 'setItem')
+  const createObjectUrlDescriptor = Object.getOwnPropertyDescriptor(
+    URL,
+    'createObjectURL',
+  )
+  const revokeObjectUrlDescriptor = Object.getOwnPropertyDescriptor(
+    URL,
+    'revokeObjectURL',
+  )
+  let downloadedBlob: Blob | undefined
+  let downloadedName = ''
+  const revokedUrls: string[] = []
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    value: (blob: Blob) => {
+      downloadedBlob = blob
+      return 'blob:synthetic-profile'
+    },
+  })
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    configurable: true,
+    value: (url: string) => revokedUrls.push(url),
+  })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloadedName = this.download
+  })
+
+  try {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'My profile' }))
+    await user.type(
+      screen.getByRole('textbox', { name: 'Full name' }),
+      'Fictional Private Applicant',
+    )
+    await user.click(screen.getByRole('button', { name: 'Save profile' }))
+    await user.click(screen.getByRole('button', { name: 'Save encrypted profile' }))
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Save an encrypted profile',
+    })
+    const passphrase = 'amber-river-paper-kite-lantern-4729'
+    await user.type(
+      within(dialog).getByLabelText('Passphrase'),
+      passphrase,
+    )
+    await user.type(
+      within(dialog).getByLabelText('Confirm passphrase'),
+      passphrase,
+    )
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Encrypt and download' }),
+    )
+
+    const worker = profileWorkers[0]
+    const request = worker?.request
+    if (!worker || request?.type !== 'encrypt') {
+      throw new Error('Expected an encryption worker request.')
+    }
+    expect(within(dialog).getByLabelText('Passphrase')).toHaveProperty(
+      'value',
+      '',
+    )
+    worker.respond({
+      operationId: request.operationId,
+      ok: true,
+      type: 'encrypted',
+      ciphertext: new ArrayBuffer(32),
+    })
+
+    await screen.findByText(/encrypted profile downloaded as profile\.km\.age/i)
+    expect(downloadedName).toBe('profile.km.age')
+    expect(downloadedBlob).toBeInstanceOf(Blob)
+    if (!downloadedBlob) throw new Error('Expected an encrypted download blob.')
+    const downloadedText = new TextDecoder().decode(
+      await downloadedBlob.arrayBuffer(),
+    )
+    expect(downloadedText).not.toContain('Fictional Private Applicant')
+    expect(downloadedText).not.toContain(passphrase)
+    expect(window.location.href).toBe(startingUrl)
+    expect(window.history.state).toBe(startingHistoryState)
+    expect(localStorageWrite).not.toHaveBeenCalled()
+    expect(sessionStorageWrite).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(revokedUrls).toContain('blob:synthetic-profile')
+    })
+    expect(worker.terminated).toBe(true)
+  } finally {
+    if (createObjectUrlDescriptor) {
+      Object.defineProperty(URL, 'createObjectURL', createObjectUrlDescriptor)
+    } else {
+      Reflect.deleteProperty(URL, 'createObjectURL')
+    }
+    if (revokeObjectUrlDescriptor) {
+      Object.defineProperty(URL, 'revokeObjectURL', revokeObjectUrlDescriptor)
+    } else {
+      Reflect.deleteProperty(URL, 'revokeObjectURL')
+    }
+  }
+})
+
+it('previews masked imported changes and replaces only after explicit confirmation', async () => {
+  vi.stubGlobal('Worker', FakeProfileWorker)
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(screen.getByRole('button', { name: 'My profile' }))
+  const nameInput = screen.getByRole('textbox', { name: 'Full name' })
+  await user.type(nameInput, 'Fictional Old Profile')
+  await user.click(screen.getByRole('button', { name: 'Save profile' }))
+
+  async function decryptSyntheticFile() {
+    await user.click(
+      screen.getByRole('button', { name: 'Open encrypted profile' }),
+    )
+    const dialog = screen.getByRole('dialog', {
+      name: 'Open an encrypted profile',
+    })
+    await user.upload(
+      within(dialog).getByLabelText('Encrypted profile file'),
+      new File([new Uint8Array([1, 2, 3])], 'not-retained-by-app.age'),
+    )
+    await screen.findByText(/encrypted profile selected/i)
+    await user.type(
+      within(dialog).getByLabelText('Passphrase'),
+      'fictional opening passphrase',
+    )
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Decrypt and preview' }),
+    )
+
+    const worker = profileWorkers[profileWorkers.length - 1]
+    const request = worker?.request
+    if (!worker || request?.type !== 'decrypt') {
+      throw new Error('Expected a decryption worker request.')
+    }
+    expect(request).not.toHaveProperty('filename')
+    worker.respond({
+      operationId: request.operationId,
+      ok: true,
+      type: 'decrypted',
+      values: {
+        fullName: 'Fictional New Profile',
+        postalCode: '001234',
+      },
+    })
+    return worker
+  }
+
+  const firstWorker = await decryptSyntheticFile()
+  let preview = await screen.findByRole('dialog', {
+    name: 'Review profile changes',
+  })
+  expect(within(preview).getByText('New value: F••••')).toBeTruthy()
+  expect(within(preview).queryByText('Fictional New Profile')).toBeNull()
+  expect(within(preview).queryByText('not-retained-by-app.age')).toBeNull()
+  expect(inputValue('Full name')).toBe('Fictional Old Profile')
+  await user.click(within(preview).getByRole('button', { name: 'Cancel' }))
+  expect(inputValue('Full name')).toBe('Fictional Old Profile')
+  expect(firstWorker.terminated).toBe(true)
+
+  await decryptSyntheticFile()
+  preview = await screen.findByRole('dialog', {
+    name: 'Review profile changes',
+  })
+  await user.click(
+    within(preview).getByRole('button', { name: 'Replace profile' }),
+  )
+  await waitFor(() => {
+    expect(
+      inputValue('Full name'),
+    ).toBe('Fictional New Profile')
+  })
+  expect(inputValue('Postal code')).toBe('001234')
+})
+
+it('keeps focus in the encrypted-profile dialog and returns it to the opener', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(screen.getByRole('button', { name: 'My profile' }))
+  const trigger = screen.getByRole('button', {
+    name: 'Save encrypted profile',
+  })
+  await user.click(trigger)
+  const dialog = screen.getByRole('dialog', {
+    name: 'Save an encrypted profile',
+  })
+  const heading = within(dialog).getByRole('heading', {
+    name: 'Save an encrypted profile',
+  })
+  expect(document.activeElement).toBe(heading)
+
+  await user.tab({ shift: true })
+  expect(document.activeElement).toBe(
+    within(dialog).getByRole('button', { name: 'Cancel' }),
+  )
+  await user.keyboard('{Escape}')
+
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(trigger)
+})
+
+it('requires a long passphrase and matching confirmation before saving', async () => {
+  vi.stubGlobal('Worker', FakeProfileWorker)
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(screen.getByRole('button', { name: 'My profile' }))
+  await user.click(screen.getByRole('button', { name: 'Save encrypted profile' }))
+  const dialog = screen.getByRole('dialog', {
+    name: 'Save an encrypted profile',
+  })
+
+  await user.type(within(dialog).getByLabelText('Passphrase'), 'too short')
+  await user.type(within(dialog).getByLabelText('Confirm passphrase'), 'too short')
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Encrypt and download' }),
+  )
+  expect(within(dialog).getByRole('alert').textContent).toMatch(
+    /between 20 and 1024 characters/i,
+  )
+  expect(profileWorkers).toHaveLength(0)
+
+  await user.type(
+    within(dialog).getByLabelText('Passphrase'),
+    'fictional longer passphrase',
+  )
+  await user.type(
+    within(dialog).getByLabelText('Confirm passphrase'),
+    'fictional different passphrase',
+  )
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Encrypt and download' }),
+  )
+  expect(within(dialog).getByRole('alert').textContent).toMatch(
+    /passphrases do not match/i,
+  )
+  expect(profileWorkers).toHaveLength(0)
 })

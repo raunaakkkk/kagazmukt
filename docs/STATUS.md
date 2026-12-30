@@ -257,6 +257,53 @@
 
 - Step 06 — Encrypted profile file.
 
+## Step 06 — Save a private profile file
+
+- [x] Add explicit encrypted-profile save and open actions, using only allowlisted profile values in a strict versioned payload.
+- [x] Use the maintained `age-encryption` browser package in a dedicated one-operation worker; keep its default scrypt work factor and authenticated decryption.
+- [x] Require a 20-character passphrase and confirmation for saving; allow paste/password managers and explain that lost passphrases cannot be recovered.
+- [x] Bound encrypted input, header parsing, worker responses, and decoded plaintext; reject unsupported age headers, versions, and unknown payload keys.
+- [x] Decrypt and validate before showing masked changes; replace the profile only after explicit confirmation.
+- [x] Cancel pending work on user cancellation or profile revision changes; clear passphrase inputs and terminate the worker after completion or cancellation.
+- [x] Test real-library encryption/decryption, wrong passphrases, size/header/schema rejection, worker cancellation, UI replacement, passphrase confirmation, and encrypted-only download bytes.
+- [x] Document data flow, deletion behavior, downloaded-file handling, and remaining cryptographic/resource risks in `docs/SECURITY.md`.
+
+### Files
+
+- Added: `src/profile/profile-file.ts`, `src/profile/profile-file.test.ts`, `src/profile/profile-crypto-messages.ts`, `src/profile/profile-crypto.ts`, `src/profile/profile-crypto.worker.ts`, and `src/profile/profile-crypto.test.ts`.
+- Updated: `package.json`, `package-lock.json`, `src/profile/ProfileWorkspace.tsx`, `src/profile/ProfileWorkspace.css`, `src/profile/ProfileWorkspace.test.tsx`, `src/App.tsx`, `src/App.test.tsx`, `README.md`, `docs/SECURITY.md`, and this status file.
+
+### Choices
+
+- Pinned `age-encryption@0.4.0`; its documented browser API supports passphrase-encrypted age files. The app uses the library's unchanged default scrypt work factor 18 and does not implement its own cryptography or a plaintext fallback.
+- The app accepts only its bounded age v1 profile format with one scrypt stanza and work factor 18. Ciphertext is capped at 128 KiB and decoded plaintext at 16 KiB; the strict versioned schema rejects unknown keys. Invalid, oversized, unsupported, or undecryptable files do not change the current profile.
+- The profile payload contains only the allowlisted profile values and format/version markers. It excludes forms, PDFs, source text, filenames, matches, review history, and app metadata. The neutral suggested name is `profile.km.age`.
+- Save requires a passphrase of at least 20 characters plus confirmation. Passphrases are not persisted, transmitted, logged, or included in errors or filenames. The app does not score passphrase strength or recover lost passphrases.
+- Decryption and encryption run in a dedicated terminable worker, one operation at a time. Cancellation and profile-revision changes terminate pending work. Worker termination does not guarantee memory erasure or provide an operating-system resource sandbox.
+- Work factor 18 still needs roughly 256 MiB of scrypt memory. The library permits up to work factor 20 (roughly 1 GiB); strict header preflight prevents an untrusted file from selecting that larger cost. A browser can still become resource-constrained.
+
+### Checks
+
+- `npm.cmd run verify` — `PASS`: ESLint, TypeScript, 9 Vitest files / 69 tests, and the production build all passed.
+- Real-library tests — `PASS`: synthetic profile round-trip through `age-encryption`, incorrect passphrase rejection, unsupported/oversized input rejection, strict schema/version validation, and worker cancellation.
+- Browser — `PASS`: the real bundled worker/library encrypted and decrypted a synthetic profile; the UI displayed masked changes and replaced the profile only after confirmation. Dialog focus and Escape focus return worked. No horizontal overflow at 320px, 390px, or 1440px.
+- Privacy tests — `PASS`: encrypted download bytes did not contain the synthetic profile value or passphrase; the test also verified no storage write or URL/history-state change.
+- Browser download caveat: the integrated browser did not expose a Playwright download event, so the physical Downloads-folder result was not independently inspected. The browser flow produced an encrypted Blob, used the neutral filename, and revoked its object URL; the captured ciphertext was round-tripped through the real worker. The UI test independently verifies the download link and ciphertext bytes.
+- Exact PowerShell verification commands:
+
+  ```powershell
+  Set-Location 'D:\KagazMukt'
+  npm.cmd run verify
+  ```
+
+### Blockers
+
+- None for Step 06. The documented scrypt memory demand, browser/process memory limitations, and inability to guarantee secure memory erasure remain risks, not mitigations.
+
+### Next
+
+- Step 07 — PDF intake.
+
 ## Checklist
 
 - [x] 00 preflight
@@ -265,7 +312,7 @@
 - [x] 03 design
 - [x] 04 demo
 - [x] 05 profile
-- [ ] 06 encrypted file
+- [x] 06 encrypted file
 - [ ] 07 PDF intake
 - [ ] 08 fields
 - [ ] 09 matching

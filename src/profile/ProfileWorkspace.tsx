@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react'
 import {
   MAX_PROFILE_VALUE_LENGTH,
   PROFILE_FIELD_IDS,
@@ -8,6 +15,17 @@ import {
   type Profile,
   type ProfileFieldId,
 } from '../domain/schema'
+import {
+  MAX_ENCRYPTED_PROFILE_FILE_BYTES,
+  MAX_PROFILE_PASSPHRASE_LENGTH,
+  MIN_NEW_PROFILE_PASSPHRASE_LENGTH,
+  type ProfileFileValues,
+} from './profile-file'
+import {
+  startProfileCryptoOperation,
+  type ActiveProfileCryptoOperation,
+} from './profile-crypto'
+import { ProfileFileError } from './profile-file'
 import './ProfileWorkspace.css'
 
 type ProfileDraft = Record<ProfileFieldId, string>
@@ -19,7 +37,10 @@ interface ProfileWorkspaceProps {
   onHidePrivateValues: () => void
   onDraftHasChanges: (hasChanges: boolean) => void
   onRequestClear: () => void
+  onReplaceProfile: (values: unknown) => void
 }
+
+type ProfileFileDialog = 'save' | 'open' | 'preview' | null
 
 const PROFILE_GROUPS: {
   title: string
@@ -95,6 +116,41 @@ function buildValues(draft: ProfileDraft): Partial<Record<ProfileFieldId, string
   return values
 }
 
+function getProfileFileErrorMessage(error: unknown): string {
+  if (!(error instanceof ProfileFileError)) {
+    return 'The profile operation could not be completed. Your current profile was not changed.'
+  }
+
+  switch (error.code) {
+    case 'file-too-large':
+      return 'Choose an encrypted profile file no larger than 128 KB.'
+    case 'unsupported-file':
+      return 'This file format or encryption setting is not supported. Your current profile was not changed.'
+    case 'unsupported-version':
+      return 'This encrypted profile uses an unsupported version. Your current profile was not changed.'
+    case 'decrypt-failed':
+      return 'Could not decrypt this file. Check the passphrase and try again. Your current profile was not changed.'
+    case 'invalid-profile':
+      return 'The decrypted file is not a valid KagazMukt profile. Your current profile was not changed.'
+    case 'operation-failed':
+      return 'The profile operation could not be completed. Your current profile was not changed.'
+  }
+}
+
+function maskValue(value: string): string {
+  const firstCharacter = Array.from(value)[0] ?? ''
+  return `${firstCharacter}••••`
+}
+
+function changedProfileFields(
+  currentValues: Profile['values'],
+  nextValues: ProfileFileValues,
+): ProfileFieldId[] {
+  return PROFILE_FIELD_IDS.filter(
+    (fieldId) => currentValues[fieldId] !== nextValues[fieldId],
+  )
+}
+
 function ProfileField({
   fieldId,
   value,
@@ -156,16 +212,44 @@ export default function ProfileWorkspace({
   onHidePrivateValues,
   onDraftHasChanges,
   onRequestClear,
+  onReplaceProfile,
 }: ProfileWorkspaceProps) {
   const [draft, setDraft] = useState<ProfileDraft>(() => createDraft(profile))
   const [touched, setTouched] = useState<Partial<Record<ProfileFieldId, boolean>>>({})
   const [showErrorSummary, setShowErrorSummary] = useState(false)
   const [saveMessage, setSaveMessage] = useState('')
+  const [fileDialog, setFileDialog] = useState<ProfileFileDialog>(null)
+  const [fileBusy, setFileBusy] = useState(false)
+  const [fileError, setFileError] = useState('')
+  const [fileNotice, setFileNotice] = useState('')
+  const [hasSelectedFile, setHasSelectedFile] = useState(false)
+  const [profilePreview, setProfilePreview] = useState<ProfileFileValues | null>(null)
+  const passphraseRef = useRef<HTMLInputElement>(null)
+  const confirmationRef = useRef<HTMLInputElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const dialogTitleRef = useRef<HTMLHeadingElement>(null)
+  const dialogTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const activeOperationRef = useRef<ActiveProfileCryptoOperation | null>(null)
+  const selectedFileBytesRef = useRef<ArrayBuffer | null>(null)
+  const generationRef = useRef(0)
+  const previousFileDialog = useRef(false)
 
   useEffect(() => {
     setDraft(createDraft(profile))
     setTouched({})
     setShowErrorSummary(false)
+    generationRef.current += 1
+    activeOperationRef.current?.cancel()
+    activeOperationRef.current = null
+    selectedFileBytesRef.current = null
+    setHasSelectedFile(false)
+    setProfilePreview(null)
+    setFileError('')
+    setFileBusy(false)
+    setFileDialog(null)
+    if (passphraseRef.current) passphraseRef.current.value = ''
+    if (confirmationRef.current) confirmationRef.current.value = ''
+    if (fileInputRef.current) fileInputRef.current.value = ''
   }, [profile.revision])
 
   const allErrors = useMemo(() => {
@@ -183,6 +267,25 @@ export default function ProfileWorkspace({
   useEffect(() => {
     onDraftHasChanges(dirty)
   }, [dirty, onDraftHasChanges])
+
+  useEffect(() => {
+    if (fileDialog !== null) {
+      dialogTitleRef.current?.focus()
+    } else if (previousFileDialog.current) {
+      dialogTriggerRef.current?.focus()
+    }
+    previousFileDialog.current = fileDialog !== null
+  }, [fileDialog])
+
+  useEffect(
+    () => () => {
+      generationRef.current += 1
+      activeOperationRef.current?.cancel()
+      activeOperationRef.current = null
+      selectedFileBytesRef.current = null
+    },
+    [],
+  )
 
   const visibleErrors: FieldErrors = {}
   PROFILE_FIELD_IDS.forEach((fieldId) => {
@@ -248,6 +351,221 @@ export default function ProfileWorkspace({
     )
   }
 
+  function closeFileDialog() {
+    generationRef.current += 1
+    activeOperationRef.current?.cancel()
+    activeOperationRef.current = null
+    selectedFileBytesRef.current = null
+    setHasSelectedFile(false)
+    setProfilePreview(null)
+    setFileError('')
+    setFileBusy(false)
+    setFileDialog(null)
+    if (passphraseRef.current) passphraseRef.current.value = ''
+    if (confirmationRef.current) confirmationRef.current.value = ''
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
+  function openFileDialog(
+    mode: 'save' | 'open',
+    trigger: HTMLButtonElement,
+  ) {
+    dialogTriggerRef.current = trigger
+    setFileError('')
+    setFileNotice('')
+    setProfilePreview(null)
+    selectedFileBytesRef.current = null
+    setHasSelectedFile(false)
+    setFileDialog(mode)
+  }
+
+  function handleFileDialogKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key === 'Escape' && !fileBusy) {
+      closeFileDialog()
+      return
+    }
+    if (event.key !== 'Tab') return
+
+    const focusable = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), [tabindex="0"]',
+      ),
+    )
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (
+      first &&
+      last &&
+      ((event.shiftKey && document.activeElement === first) ||
+        (!event.shiftKey && document.activeElement === last))
+    ) {
+      event.preventDefault()
+      ;(event.shiftKey ? last : first).focus()
+    }
+  }
+
+  async function handleFileSelection(file: File | undefined) {
+    generationRef.current += 1
+    const generation = generationRef.current
+    selectedFileBytesRef.current = null
+    setHasSelectedFile(false)
+    setFileError('')
+    if (!file) return
+    if (file.size > MAX_ENCRYPTED_PROFILE_FILE_BYTES) {
+      setFileError(getProfileFileErrorMessage(new ProfileFileError('file-too-large')))
+      return
+    }
+
+    try {
+      const bytes = await file.arrayBuffer()
+      if (generation !== generationRef.current) return
+      selectedFileBytesRef.current = bytes
+      setHasSelectedFile(true)
+    } catch {
+      if (generation === generationRef.current) {
+        setFileError(
+          'The selected file could not be read. Your current profile was not changed.',
+        )
+      }
+    }
+  }
+
+  function getPassphrase(): string | null {
+    const value = passphraseRef.current?.value ?? ''
+    if (passphraseRef.current) passphraseRef.current.value = ''
+    return value.length > 0 && value.length <= MAX_PROFILE_PASSPHRASE_LENGTH
+      ? value
+      : null
+  }
+
+  function runCryptoOperation(
+    request:
+      | {
+          type: 'encrypt'
+          passphrase: string
+          values: Profile['values']
+        }
+      | {
+          type: 'decrypt'
+          passphrase: string
+          ciphertext: ArrayBuffer
+        },
+  ) {
+    if (activeOperationRef.current !== null) return
+    setFileError('')
+    setFileBusy(true)
+
+    let activeOperation: ActiveProfileCryptoOperation
+    try {
+      activeOperation = startProfileCryptoOperation(request)
+    } catch {
+      setFileBusy(false)
+      setFileError(
+        'A secure local worker is unavailable. Your current profile was not changed.',
+      )
+      return
+    }
+    activeOperationRef.current = activeOperation
+
+    void completeCryptoOperation(activeOperation)
+  }
+
+  async function completeCryptoOperation(
+    activeOperation: ActiveProfileCryptoOperation,
+  ) {
+    try {
+      const result = await activeOperation.promise
+      if (activeOperationRef.current !== activeOperation) return
+      if (result.type === 'encrypted') {
+        const blob = new Blob([result.ciphertext], {
+          type: 'application/octet-stream',
+        })
+        const objectUrl = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = objectUrl
+        link.download = 'profile.km.age'
+        link.hidden = true
+        try {
+          document.body.append(link)
+          link.click()
+        } finally {
+          link.remove()
+          window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
+        }
+        setFileNotice(
+          'Encrypted profile downloaded as profile.km.age. Keep the passphrase separately; it cannot be recovered here.',
+        )
+        closeFileDialog()
+        return
+      }
+
+      selectedFileBytesRef.current = null
+      setHasSelectedFile(false)
+      setProfilePreview(result.values)
+      setFileDialog('preview')
+      setFileError('')
+    } catch (error) {
+      if (activeOperationRef.current === activeOperation) {
+        setFileError(getProfileFileErrorMessage(error))
+      }
+    } finally {
+      if (activeOperationRef.current === activeOperation) {
+        activeOperationRef.current = null
+        setFileBusy(false)
+      }
+    }
+  }
+
+  function beginSaveEncryptedProfile() {
+    const passphrase = getPassphrase()
+    const confirmation = confirmationRef.current?.value ?? ''
+    if (confirmationRef.current) confirmationRef.current.value = ''
+    if (
+      passphrase === null ||
+      passphrase.length < MIN_NEW_PROFILE_PASSPHRASE_LENGTH ||
+      passphrase.trim().length === 0
+    ) {
+      setFileError(
+        `Use a passphrase between ${MIN_NEW_PROFILE_PASSPHRASE_LENGTH} and ${MAX_PROFILE_PASSPHRASE_LENGTH} characters.`,
+      )
+      return
+    }
+    if (passphrase !== confirmation) {
+      setFileError('The passphrases do not match. Your profile was not changed.')
+      return
+    }
+    void runCryptoOperation({
+      type: 'encrypt',
+      passphrase,
+      values: profile.values,
+    })
+  }
+
+  function beginOpenEncryptedProfile() {
+    const passphrase = getPassphrase()
+    const ciphertext = selectedFileBytesRef.current
+    if (passphrase === null) {
+      setFileError('Enter the passphrase for this encrypted profile.')
+      return
+    }
+    if (ciphertext === null) {
+      setFileError('Choose an encrypted profile file first.')
+      return
+    }
+    selectedFileBytesRef.current = null
+    setHasSelectedFile(false)
+    void runCryptoOperation({ type: 'decrypt', passphrase, ciphertext })
+  }
+
+  function replaceProfileFromFile() {
+    if (profilePreview === null) return
+    onReplaceProfile(profilePreview)
+    setFileNotice(
+      'Profile replaced in this tab’s memory. Existing matches and approvals were invalidated.',
+    )
+    closeFileDialog()
+  }
+
   return (
     <section
       aria-labelledby="profile-title"
@@ -259,11 +577,28 @@ export default function ProfileWorkspace({
           <p className="eyebrow">YOUR PRIVATE WORKSPACE</p>
           <h2 id="profile-title">My profile</h2>
           <p className="profile-intro">
-            Add only what you choose. This profile stays in this tab’s memory;
-            it is not saved to browser storage or sent anywhere by this app.
+            Add only what you choose. This profile stays in this tab’s memory
+            unless you explicitly save an encrypted profile file. KagazMukt
+            does not send profile values anywhere.
           </p>
         </div>
         <div className="profile-heading-actions">
+          <button
+            aria-describedby={dirty ? 'profile-file-save-hint' : undefined}
+            className="profile-clear-button"
+            disabled={dirty}
+            onClick={(event) => openFileDialog('save', event.currentTarget)}
+            type="button"
+          >
+            Save encrypted profile
+          </button>
+          <button
+            className="profile-clear-button"
+            onClick={(event) => openFileDialog('open', event.currentTarget)}
+            type="button"
+          >
+            Open encrypted profile
+          </button>
           <button
             className="profile-clear-button"
             onClick={onHidePrivateValues}
@@ -280,6 +615,11 @@ export default function ProfileWorkspace({
           </button>
         </div>
       </div>
+      {fileNotice && (
+        <p aria-live="polite" className="profile-file-notice" role="status">
+          {fileNotice}
+        </p>
+      )}
 
       <div className="profile-honesty-note" role="note">
         <strong>Browser privacy note</strong>
@@ -352,7 +692,12 @@ export default function ProfileWorkspace({
           <button className="profile-save-button" type="submit">
             Save profile
           </button>
-          {dirty && <span className="profile-unsaved">Unsaved edits stay in this tab.</span>}
+          {dirty && (
+            <span className="profile-unsaved" id="profile-file-save-hint">
+              Unsaved edits stay in this tab. Save the profile before creating
+              an encrypted copy.
+            </span>
+          )}
           {saveMessage && (
             <p aria-live="polite" className="profile-save-message" role="status">
               {saveMessage}
@@ -371,6 +716,218 @@ export default function ProfileWorkspace({
         </p>
       </section>
 
+      {fileDialog !== null && (
+        <div className="profile-file-backdrop">
+          <section
+            aria-labelledby="profile-file-dialog-title"
+            aria-modal="true"
+            className="profile-file-dialog"
+            onKeyDown={handleFileDialogKeyDown}
+            role="dialog"
+          >
+            <h2
+              id="profile-file-dialog-title"
+              ref={dialogTitleRef}
+              tabIndex={0}
+            >
+              {fileDialog === 'save' && 'Save an encrypted profile'}
+              {fileDialog === 'open' && 'Open an encrypted profile'}
+              {fileDialog === 'preview' && 'Review profile changes'}
+            </h2>
+            {fileDialog === 'save' && (
+              <>
+                <p>
+                  Only the profile fields you entered will be included. Forms,
+                  documents, suggestions, filenames, and review history are
+                  excluded. The file is encrypted on this device. A lost
+                  passphrase cannot be recovered here.
+                </p>
+                <p>
+                  Use a long, unique passphrase of at least{' '}
+                  {MIN_NEW_PROFILE_PASSPHRASE_LENGTH} characters. You can paste
+                  it or use a password manager; do not reuse an account password.
+                </p>
+                <label className="profile-file-label" htmlFor="profile-save-passphrase">
+                  Passphrase
+                </label>
+                <input
+                  autoComplete="new-password"
+                  className="profile-file-input"
+                  id="profile-save-passphrase"
+                  maxLength={MAX_PROFILE_PASSPHRASE_LENGTH}
+                  ref={passphraseRef}
+                  spellCheck={false}
+                  type="password"
+                />
+                <label
+                  className="profile-file-label"
+                  htmlFor="profile-save-confirmation"
+                >
+                  Confirm passphrase
+                </label>
+                <input
+                  autoComplete="new-password"
+                  className="profile-file-input"
+                  id="profile-save-confirmation"
+                  maxLength={MAX_PROFILE_PASSPHRASE_LENGTH}
+                  ref={confirmationRef}
+                  spellCheck={false}
+                  type="password"
+                />
+                <p className="profile-file-caveat">
+                  The passphrase is used only for this operation. Closing this
+                  prompt clears its input; browser memory cannot be guaranteed
+                  to be securely erased.
+                </p>
+              </>
+            )}
+            {fileDialog === 'open' && (
+              <>
+                <p>
+                  Choose a KagazMukt encrypted profile file (up to 128 KB), then
+                  enter its passphrase. The current profile will not change
+                  unless you review and confirm the replacement.
+                </p>
+                <label className="profile-file-label" htmlFor="profile-file-input">
+                  Encrypted profile file
+                </label>
+                <input
+                  accept=".age,application/octet-stream"
+                  className="profile-file-input"
+                  id="profile-file-input"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0]
+                    event.currentTarget.value = ''
+                    void handleFileSelection(file)
+                  }}
+                  ref={fileInputRef}
+                  type="file"
+                />
+                {hasSelectedFile && (
+                  <p className="profile-file-caveat">
+                    Encrypted profile selected. Its filename is not retained.
+                  </p>
+                )}
+                <label
+                  className="profile-file-label"
+                  htmlFor="profile-open-passphrase"
+                >
+                  Passphrase
+                </label>
+                <input
+                  autoComplete="current-password"
+                  className="profile-file-input"
+                  id="profile-open-passphrase"
+                  maxLength={MAX_PROFILE_PASSPHRASE_LENGTH}
+                  ref={passphraseRef}
+                  spellCheck={false}
+                  type="password"
+                />
+                <p className="profile-file-caveat">
+                  Passphrases are not sent or saved by KagazMukt. Browser
+                  extensions and a compromised device can still observe them.
+                </p>
+              </>
+            )}
+            {fileDialog === 'preview' && profilePreview !== null && (
+              <>
+                <p>
+                  Review these masked changes. Replacing the profile removes
+                  fields that are not present in the file, discards unsaved
+                  edits, and invalidates existing matches and approvals.
+                </p>
+                <ul className="profile-file-preview">
+                  {changedProfileFields(profile.values, profilePreview).map(
+                    (fieldId) => {
+                      const nextValue = profilePreview[fieldId]
+                      const label = PROFILE_FIELD_LABELS[fieldId]
+                      return nextValue === undefined ? (
+                        <li key={fieldId}>
+                          <strong>{label}</strong>
+                          <span>Will be cleared</span>
+                        </li>
+                      ) : (
+                        <li key={fieldId}>
+                          <strong>{label}</strong>
+                          <span>New value: {maskValue(nextValue)}</span>
+                        </li>
+                      )
+                    },
+                  )}
+                  {changedProfileFields(profile.values, profilePreview).length ===
+                    0 && <li>No profile fields would change.</li>}
+                </ul>
+              </>
+            )}
+            {fileError && (
+              <p aria-live="assertive" className="profile-file-error" role="alert">
+                {fileError}
+              </p>
+            )}
+            {fileBusy && (
+              <p aria-live="polite" className="profile-file-caveat" role="status">
+                Working locally in a separate worker…
+              </p>
+            )}
+            <div className="profile-file-actions">
+              {fileBusy ? (
+                <button
+                  className="profile-clear-button"
+                  onClick={() => {
+                    activeOperationRef.current?.cancel()
+                    activeOperationRef.current = null
+                    setFileBusy(false)
+                    setFileError('')
+                    setFileNotice('The local profile operation was cancelled.')
+                    closeFileDialog()
+                  }}
+                  type="button"
+                >
+                  Cancel operation
+                </button>
+              ) : (
+                <>
+                  {fileDialog === 'save' && (
+                    <button
+                      className="profile-save-button"
+                      onClick={beginSaveEncryptedProfile}
+                      type="button"
+                    >
+                      Encrypt and download
+                    </button>
+                  )}
+                  {fileDialog === 'open' && (
+                    <button
+                      className="profile-save-button"
+                      disabled={!hasSelectedFile}
+                      onClick={beginOpenEncryptedProfile}
+                      type="button"
+                    >
+                      Decrypt and preview
+                    </button>
+                  )}
+                  {fileDialog === 'preview' && (
+                    <button
+                      className="profile-save-button"
+                      onClick={replaceProfileFromFile}
+                      type="button"
+                    >
+                      Replace profile
+                    </button>
+                  )}
+                  <button
+                    className="profile-clear-button"
+                    onClick={closeFileDialog}
+                    type="button"
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
     </section>
   )
 }

@@ -2,13 +2,15 @@
 
 ## Scope and implementation status
 
-This document records the V1 data-flow and security contract. Step 02 implemented schemas and pure policy checks. Step 05 adds the profile UI, memory-only private session, expiry, and invalidation flow. PDF intake, model runtime, encrypted profile file, and PDF export remain future steps. Those later components must call the checks described here at their actual boundaries. A schema by itself does not make an unvalidated code path safe.
+This document records the V1 data-flow and security contract. Step 02 implemented schemas and pure policy checks. Step 05 adds the profile UI, memory-only private session, expiry, and invalidation flow. Step 06 adds explicit, user-controlled encrypted profile files. PDF intake, model runtime, and PDF export remain future steps. Those later components must call the checks described here at their actual boundaries. A schema by itself does not make an unvalidated code path safe.
 
 ## Data flow and boundaries
 
 | Boundary | Data that may cross it | Required handling |
 | --- | --- | --- |
 | User input to profile state | Only allowlisted profile values | Validate with `ProfileSchema`; keep values as strings, preserve spelling, diacritics, spaces, and leading zeroes, and retain them in the private session's browser memory only. Do not copy values to URLs, browser storage, history state, telemetry, logs, error text, or generated filenames. |
+| Profile state to encrypted profile file | Only the allowlisted profile-value object | On explicit user action, create a versioned, strict payload containing profile values only. Encrypt locally with the maintained `age-encryption` passphrase API in a dedicated one-operation worker. Download only ciphertext as `profile.km.age`; never include forms, document bytes/text, filenames, matches, review history, or app metadata. |
+| Encrypted profile file to profile state | Untrusted encrypted file bytes and a passphrase entered for this operation | Reject files over 128 KiB and unsupported age headers before KDF work. Accept only the app's passphrase-encrypted age v1 profile format with scrypt work factor 18 (the library's unchanged default); decrypt in the worker, bound plaintext to 16 KiB, decode UTF-8 strictly, validate the versioned payload and reject unknown keys, then show masked changes. Do not change current profile state until the user explicitly chooses “Replace profile”; changed values advance the value revision and invalidate dependent work. |
 | PDF bytes to document fields | Untrusted bytes and extracted field labels | Later PDF intake must parse locally, enforce file/resource limits, refuse unsafe content, and validate every `FieldDescriptor`. Text and embedded instructions are data, never commands. |
 | Field descriptors to matching | Stable IDs, safe field labels, and profile-field labels | Apply field policy first. `ModelFieldInput` contains only an ID, kind, and label; it must never contain a profile value. The future embedding model must run on-device, without an external AI request. |
 | Matching result to review | Source and target IDs, bounded score, match method, and revision stamp | Validate as a `Candidate`, reject stale results, and apply policy again. A candidate is not an approved value. |
@@ -35,7 +37,9 @@ Schemas have bounded IDs, labels, values, reasons, field counts, and candidate c
 - Browser autocomplete and spell-check are disabled on profile fields where supported. Browser settings and third-party extensions may still retain or suggest content; these attributes are not a security guarantee.
 - Closing or reloading a tab releases application references but does not guarantee secure memory zeroization or removal from browser/OS swap, crash dumps, or backups.
 - Downloaded PDFs are ordinary local files after the browser creates them. KagazMukt cannot recall them or delete copies, backups, or synced downloads; users must manage those files themselves.
-- The encrypted profile-file feature is not implemented yet. Once introduced, the user will control its location and deletion; deleting the app or closing a tab will not delete that file.
+- Encrypted profile files are saved only after explicit user action. The passphrase is collected in an input, passed to a dedicated worker for one operation, and is not placed in application storage, a URL, a filename, an error message, or a network request. The input and worker are discarded after completion or cancellation; JavaScript strings and browser process memory cannot be guaranteed to be securely erased.
+- The save flow requires a passphrase of at least 20 characters and confirmation. Paste and password managers are allowed. The app does not assess entropy or recover a lost passphrase. Decryption failures use generic messages rather than library diagnostics.
+- Encrypted profile downloads remain under user control. KagazMukt cannot erase the file, its backups, synced copies, or removable-media copies. The app revokes the temporary download object URL after starting the download, but cannot recall the resulting file.
 - Browser-managed model downloads and caches are also outside app-controlled secure deletion. Future model files must be local and vetted; no profile values may be included in model assets or cache keys.
 
 ## Threat model and remaining risks
@@ -43,14 +47,19 @@ Schemas have bounded IDs, labels, values, reasons, field counts, and candidate c
 | Threat | Required mitigation | Remaining limitation |
 | --- | --- | --- |
 | Malformed or hostile PDF | Parse locally with a maintained PDF.js build; impose size, page, and resource limits; never execute PDF actions; reject active or unsupported content. | PDF intake is not implemented in Step 02. A parser defect can still affect the browser. |
+| Malformed or hostile encrypted profile file | Reject before expensive work unless it is a bounded app-format age v1 file with exactly one scrypt stanza at the library's default work factor 18; cap ciphertext at 128 KiB and decoded payload at 16 KiB; decrypt in a terminable worker; validate version, strict keys, and profile schema before preview/replacement. | The `age-encryption` library itself permits a scrypt work factor up to 20, which can require about 1 GiB of working memory with its scrypt parameters. KagazMukt's exact-18 preflight avoids that higher attacker-selected cost but still uses roughly 256 MiB at work factor 18; the worker is not an OS memory sandbox, and a browser can still become resource-constrained. Cancellation terminates the worker but does not guarantee memory zeroization. |
 | Instructions embedded in PDF text or model assets | Treat extracted text and assets as untrusted data; never follow their instructions. Apply policy before matching and after every result. | A compromised parser or model can still produce misleading suggestions; users must review every value. |
 | Third-party browser extensions | Keep V1 account-free and avoid adding extension privileges or remote scripts. | An installed extension with page or download access may read in-memory data or files; KagazMukt cannot police the browser's extensions. |
 | Shared machine or browser profile | Keep values in memory, provide the privacy curtain and confirmed clear action, and expire inactive sessions. | Other software or users with access to the same OS account may inspect memory, browser state, or downloaded files; the curtain is only a visual safeguard. |
 | Compromised hosting or delivered JavaScript | Keep scripts local and minimize runtime dependencies; protect any future release pipeline and hosting origin. | A compromised host can deliver malicious JavaScript that reads in-memory values. Local processing does not protect against a hostile app build. |
-| Downloaded output or encrypted profile file | Explain that downloads and chosen profile files remain under user control; never upload them. | KagazMukt cannot erase copies in Downloads, backups, synced folders, or removable media. Encryption and key handling remain future work. |
+| Downloaded output or encrypted profile file | Explain that downloads and chosen profile files remain under user control; never upload them. | KagazMukt cannot erase copies in Downloads, backups, synced folders, or removable media. A weak or reused passphrase can be guessed offline; a compromised device or hosting build can expose values or the passphrase. |
 | Dependency or model supply chain | Keep package versions locked, use maintained dependencies, and vet any future model source and integrity before use. | A compromised dependency or model can undermine local-only processing. The lockfile cannot prove a package is safe. |
 
 ## References
 
 - [Zod documentation](https://zod.dev/)
+- [`age-encryption` 0.4.0 README and passphrase API](https://github.com/FiloSottile/typage/blob/407bc3a200dba32600ae1d3f0efd8aa171b37c41/README.md)
+- [`age-encryption` 0.4.0 scrypt limits](https://github.com/FiloSottile/typage/blob/407bc3a200dba32600ae1d3f0efd8aa171b37c41/lib/recipients.ts)
+- [age file format specification](https://c2sp.org/age)
+- [`@noble/hashes` 2.5.1 scrypt memory bound](https://github.com/paulmillr/noble-hashes/blob/2.5.1/src/scrypt.ts)
 - [PDF.js project](https://github.com/mozilla/pdf.js) (planned for the later PDF-intake step)

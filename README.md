@@ -2,6 +2,8 @@
 
 A private, account-free workspace for preparing repetitive paperwork. KagazMukt is designed so people review every value; it never submits a form automatically.
 
+Profile details stay in tab memory unless you explicitly download an age-encrypted profile file. The file is protected by a passphrase you control; a lost passphrase cannot be recovered here.
+
 ## Requirements
 
 - Node.js LTS `>=24.19.0` and npm `>=11.17.0`
