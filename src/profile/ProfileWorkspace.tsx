@@ -26,6 +26,7 @@ import {
   type ActiveProfileCryptoOperation,
 } from './profile-crypto'
 import { ProfileFileError } from './profile-file'
+import PdfWorkspace from '../pdf/PdfWorkspace'
 import './ProfileWorkspace.css'
 
 type ProfileDraft = Record<ProfileFieldId, string>
@@ -36,8 +37,11 @@ interface ProfileWorkspaceProps {
   onSave: (values: unknown) => void
   onHidePrivateValues: () => void
   onDraftHasChanges: (hasChanges: boolean) => void
+  onDocumentWorkChange: (hasWork: boolean) => void
   onRequestClear: () => void
   onReplaceProfile: (values: unknown) => void
+  onOpenPdfRequest: number
+  sessionResetRevision: number
 }
 
 type ProfileFileDialog = 'save' | 'open' | 'preview' | null
@@ -211,13 +215,17 @@ export default function ProfileWorkspace({
   onSave,
   onHidePrivateValues,
   onDraftHasChanges,
+  onDocumentWorkChange,
   onRequestClear,
   onReplaceProfile,
+  onOpenPdfRequest,
+  sessionResetRevision,
 }: ProfileWorkspaceProps) {
   const [draft, setDraft] = useState<ProfileDraft>(() => createDraft(profile))
   const [touched, setTouched] = useState<Partial<Record<ProfileFieldId, boolean>>>({})
   const [showErrorSummary, setShowErrorSummary] = useState(false)
   const [saveMessage, setSaveMessage] = useState('')
+  const [isPdfWorkspaceOpen, setIsPdfWorkspaceOpen] = useState(false)
   const [fileDialog, setFileDialog] = useState<ProfileFileDialog>(null)
   const [fileBusy, setFileBusy] = useState(false)
   const [fileError, setFileError] = useState('')
@@ -233,6 +241,13 @@ export default function ProfileWorkspace({
   const selectedFileBytesRef = useRef<ArrayBuffer | null>(null)
   const generationRef = useRef(0)
   const previousFileDialog = useRef(false)
+  const lastPdfOpenRequest = useRef(onOpenPdfRequest)
+
+  useEffect(() => {
+    if (lastPdfOpenRequest.current === onOpenPdfRequest) return
+    lastPdfOpenRequest.current = onOpenPdfRequest
+    setIsPdfWorkspaceOpen(true)
+  }, [onOpenPdfRequest])
 
   useEffect(() => {
     setDraft(createDraft(profile))
@@ -600,6 +615,13 @@ export default function ProfileWorkspace({
             Open encrypted profile
           </button>
           <button
+            className="profile-save-button"
+            onClick={() => setIsPdfWorkspaceOpen(true)}
+            type="button"
+          >
+            Open blank PDF
+          </button>
+          <button
             className="profile-clear-button"
             onClick={onHidePrivateValues}
             type="button"
@@ -621,16 +643,17 @@ export default function ProfileWorkspace({
         </p>
       )}
 
-      <div className="profile-honesty-note" role="note">
-        <strong>Browser privacy note</strong>
-        <span>
-          Autocomplete and spell-check are disabled on these fields where
-          supported. Browser settings or extensions may still retain or suggest
-          information. Avoid using this on a shared device.
-        </span>
-      </div>
+      <div hidden={isPdfWorkspaceOpen}>
+        <div className="profile-honesty-note" role="note">
+          <strong>Browser privacy note</strong>
+          <span>
+            Autocomplete and spell-check are disabled on these fields where
+            supported. Browser settings or extensions may still retain or suggest
+            information. Avoid using this on a shared device.
+          </span>
+        </div>
 
-      <form autoComplete="off" noValidate onSubmit={handleSubmit}>
+        <form autoComplete="off" noValidate onSubmit={handleSubmit}>
         {showErrorSummary && invalidFields.length > 0 && (
           <div
             aria-labelledby="profile-error-title"
@@ -704,17 +727,30 @@ export default function ProfileWorkspace({
             </p>
           )}
         </div>
-      </form>
+        </form>
 
-      <section aria-labelledby="real-workflow-title" className="real-workflow-note">
-        <p className="demo-section-kicker">PRIVATE WORKFLOW · NOT THE SAMPLE</p>
-        <h3 id="real-workflow-title">Your form workspace</h3>
-        <p>
-          Your profile is separate from the fictional examples. No document is
-          open yet, so there are no form fields or suggestions to review. Local
-          PDF intake will be added in a later step.
-        </p>
-      </section>
+        <section
+          aria-labelledby="real-workflow-title"
+          className="real-workflow-note"
+        >
+          <p className="demo-section-kicker">PRIVATE WORKFLOW · NOT THE SAMPLE</p>
+          <h3 id="real-workflow-title">Your form workspace</h3>
+          <p>
+            Your profile is separate from the fictional examples. Open a blank
+            PDF to see a local preview; field extraction and suggestions come
+            in later steps.
+          </p>
+        </section>
+      </div>
+
+      <div hidden={!isPdfWorkspaceOpen}>
+        <PdfWorkspace
+          isVisible={isPdfWorkspaceOpen}
+          onClose={() => setIsPdfWorkspaceOpen(false)}
+          onDocumentWorkChange={onDocumentWorkChange}
+          sessionResetRevision={sessionResetRevision}
+        />
+      </div>
 
       {fileDialog !== null && (
         <div className="profile-file-backdrop">

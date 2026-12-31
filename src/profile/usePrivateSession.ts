@@ -12,6 +12,8 @@ export const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000
 export interface PrivateSession {
   profile: Profile
   document: DocumentSession
+  hasOpenDocument: boolean
+  sessionResetRevision: number
   hasPrivateWork: boolean
   isCurtained: boolean
   inactivityWarning: boolean
@@ -19,6 +21,7 @@ export interface PrivateSession {
   saveProfile: (valuesInput: unknown) => void
   clearSession: () => void
   setDraftHasChanges: (hasChanges: boolean) => void
+  setDocumentWork: (hasWork: boolean) => void
   hidePrivateValues: () => void
   revealPrivateValues: () => void
   continueSession: () => void
@@ -27,6 +30,8 @@ export interface PrivateSession {
 export function usePrivateSession(): PrivateSession {
   const [session, setSession] = useState(createEmptySession)
   const [draftHasChanges, setDraftHasChanges] = useState(false)
+  const [hasOpenDocument, setHasOpenDocument] = useState(false)
+  const [sessionResetRevision, setSessionResetRevision] = useState(0)
   const [isCurtained, setIsCurtained] = useState(false)
   const [inactivityWarning, setInactivityWarning] = useState(false)
   const [sessionExpired, setSessionExpired] = useState(false)
@@ -35,6 +40,7 @@ export function usePrivateSession(): PrivateSession {
   const hasPrivateWork =
     Object.keys(session.profile.values).length > 0 ||
     draftHasChanges ||
+    hasOpenDocument ||
     session.document.fields.length > 0 ||
     session.document.candidates.length > 0 ||
     session.document.decisions.length > 0
@@ -43,6 +49,8 @@ export function usePrivateSession(): PrivateSession {
   const clearSession = useCallback(() => {
     setSession((current) => clearSessionState(current))
     setDraftHasChanges(false)
+    setHasOpenDocument(false)
+    setSessionResetRevision((revision) => revision + 1)
     setInactivityWarning(false)
     setSessionExpired(false)
   }, [])
@@ -55,6 +63,10 @@ export function usePrivateSession(): PrivateSession {
     },
     [],
   )
+
+  const setDocumentWork = useCallback((hasWork: boolean) => {
+    setHasOpenDocument(hasWork)
+  }, [])
 
   const hidePrivateValues = useCallback(() => {
     setIsCurtained(true)
@@ -165,6 +177,8 @@ export function usePrivateSession(): PrivateSession {
   return useMemo(
     () => ({
       ...session,
+      hasOpenDocument,
+      sessionResetRevision,
       hasPrivateWork,
       isCurtained,
       inactivityWarning,
@@ -172,12 +186,15 @@ export function usePrivateSession(): PrivateSession {
       saveProfile,
       clearSession,
       setDraftHasChanges,
+      setDocumentWork,
       hidePrivateValues,
       revealPrivateValues,
       continueSession,
     }),
     [
       session,
+      hasOpenDocument,
+      sessionResetRevision,
       hasPrivateWork,
       isCurtained,
       inactivityWarning,
@@ -185,6 +202,7 @@ export function usePrivateSession(): PrivateSession {
       saveProfile,
       clearSession,
       setDraftHasChanges,
+      setDocumentWork,
       hidePrivateValues,
       revealPrivateValues,
       continueSession,

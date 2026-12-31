@@ -217,7 +217,9 @@ it('opens privacy details and returns focus to the link with Escape', async () =
   })
   expect(document.activeElement).toBe(heading)
   expect(
-    screen.getByText(/PDF handling and matching are not implemented yet/i),
+    screen.getByText(
+      /PDFs are parsed and previewed locally; field extraction and matching are not implemented yet/i,
+    ),
   ).toBeTruthy()
 
   await user.keyboard('{Escape}')

@@ -53,6 +53,27 @@ it('lets the user continue and restarts the full inactivity window', () => {
   expect(vi.getTimerCount()).toBeGreaterThan(0)
 })
 
+it('expires a document-only private session and requests document cleanup', () => {
+  vi.useFakeTimers()
+  const { result } = renderHook(() => usePrivateSession())
+
+  act(() => {
+    result.current.setDocumentWork(true)
+    vi.advanceTimersByTime(INACTIVITY_WARNING_MS)
+  })
+
+  expect(result.current.hasPrivateWork).toBe(true)
+  expect(result.current.inactivityWarning).toBe(true)
+
+  act(() => {
+    vi.advanceTimersByTime(INACTIVITY_TIMEOUT_MS - INACTIVITY_WARNING_MS)
+  })
+
+  expect(result.current.hasPrivateWork).toBe(false)
+  expect(result.current.sessionExpired).toBe(true)
+  expect(result.current.sessionResetRevision).toBe(1)
+})
+
 it('restarts the inactivity clock on activity and clears on page hide', () => {
   vi.useFakeTimers()
   const { result } = renderHook(() => usePrivateSession())

@@ -7,6 +7,7 @@ import { usePrivateSession } from './profile/usePrivateSession'
 function App() {
   const [privacyOpen, setPrivacyOpen] = useState(false)
   const [profileViewOpen, setProfileViewOpen] = useState(false)
+  const [pdfOpenRequest, setPdfOpenRequest] = useState(0)
   const [clearConfirmationOpen, setClearConfirmationOpen] = useState(false)
   const [clearAnnouncement, setClearAnnouncement] = useState('')
   const privateSession = usePrivateSession()
@@ -81,7 +82,7 @@ function App() {
     privateSession.revealPrivateValues()
     setClearConfirmationOpen(false)
     setClearAnnouncement(
-      'Private profile and form state cleared. A new empty session is ready.',
+      'Private profile, document, and form state cleared. A new empty session is ready.',
     )
   }
 
@@ -167,6 +168,18 @@ function App() {
               >
                 Create a private profile
               </button>
+              <button
+                className="profile-link"
+                onClick={() => {
+                  privateSession.revealPrivateValues()
+                  setPrivacyOpen(false)
+                  setProfileViewOpen(true)
+                  setPdfOpenRequest((request) => request + 1)
+                }}
+                type="button"
+              >
+                Open blank PDF
+              </button>
             </div>
           </div>
           <DemoWorkspace />
@@ -181,11 +194,14 @@ function App() {
           >
             <ProfileWorkspace
               onDraftHasChanges={privateSession.setDraftHasChanges}
+              onDocumentWorkChange={privateSession.setDocumentWork}
               onHidePrivateValues={privateSession.hidePrivateValues}
+              onOpenPdfRequest={pdfOpenRequest}
               onRequestClear={requestClearSession}
               onSave={privateSession.saveProfile}
               onReplaceProfile={privateSession.saveProfile}
               profile={privateSession.profile}
+              sessionResetRevision={privateSession.sessionResetRevision}
             />
           </div>
           {profileViewOpen && privateSession.isCurtained && (
@@ -196,8 +212,8 @@ function App() {
             >
               <strong>Private workspace hidden</strong>
               <p>
-                Profile values are covered. Reveal them only when you are ready
-                to continue on this device.
+                Private profile and PDF preview are covered. Reveal them only
+                when you are ready to continue on this device.
               </p>
               <button
                 className="curtain-button"
@@ -228,8 +244,8 @@ function App() {
               storage or added to URLs by this app. Browser behaviour and
               extensions can still expose information. You can explicitly save
               or open a locally encrypted profile file; KagazMukt does not
-              recover a lost passphrase. PDF handling and matching are not
-              implemented yet.
+              recover a lost passphrase. PDFs are parsed and previewed locally;
+              field extraction and matching are not implemented yet.
             </p>
           </div>
           <button
@@ -250,7 +266,7 @@ function App() {
         {privateSession.sessionExpired && (
           <p aria-live="polite" className="session-expired-notice" role="status">
             Your private session expired after 15 minutes without activity.
-            Profile and unsaved form work were cleared.
+            Profile, open document, and unsaved form work were cleared.
           </p>
         )}
 
@@ -262,7 +278,8 @@ function App() {
           >
             <h2 id="inactivity-warning-title">This private session is inactive</h2>
             <p>
-              The profile and unsaved edits will be cleared in one minute.
+              The profile, open PDF, and unsaved work will be cleared in one
+              minute.
               Continue now to keep working in this tab.
             </p>
             <button onClick={privateSession.continueSession} type="button">
@@ -283,8 +300,9 @@ function App() {
                 Clear this private session?
               </h2>
               <p>
-                This removes the profile and unsaved work from the current app
-                state. This cannot be undone. Nothing is saved for recovery.
+                This removes the profile, open PDF, and unsaved work from the
+                current app state. This cannot be undone. Nothing is saved for
+                recovery.
               </p>
               <div className="clear-confirmation-actions">
                 <button

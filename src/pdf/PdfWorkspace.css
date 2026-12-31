@@ -1,0 +1,354 @@
+.pdf-workspace {
+  display: grid;
+  gap: var(--space-5);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-6);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.pdf-workspace-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-5);
+}
+
+.pdf-workspace-header .eyebrow {
+  margin-bottom: var(--space-2);
+}
+
+.pdf-workspace-header h2 {
+  margin: 0;
+  font-size: clamp(1.7rem, 4vw, 2.4rem);
+  letter-spacing: -0.05em;
+}
+
+.pdf-workspace-header p:last-child {
+  max-width: 42rem;
+  margin: var(--space-3) 0 0;
+  color: var(--color-muted);
+  line-height: 1.55;
+}
+
+.pdf-primary-button,
+.pdf-secondary-button,
+.pdf-fit-button,
+.pdf-icon-button {
+  min-height: 2.7rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+}
+
+.pdf-primary-button {
+  padding: 0.65rem 1rem;
+  border-color: transparent;
+  background: var(--color-teal);
+  color: var(--color-white);
+}
+
+.pdf-primary-button:hover,
+.pdf-primary-button:focus-visible {
+  background: var(--color-teal-hover);
+}
+
+.pdf-secondary-button,
+.pdf-fit-button {
+  padding: 0.55rem 0.85rem;
+}
+
+.pdf-secondary-button:hover,
+.pdf-fit-button:hover,
+.pdf-icon-button:hover {
+  border-color: var(--color-teal);
+  color: var(--color-teal);
+}
+
+.pdf-primary-button:disabled,
+.pdf-secondary-button:disabled,
+.pdf-fit-button:disabled,
+.pdf-icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.pdf-primary-button:disabled:hover,
+.pdf-secondary-button:disabled:hover,
+.pdf-fit-button:disabled:hover,
+.pdf-icon-button:disabled:hover {
+  border-color: var(--color-line-strong);
+  color: var(--color-ink);
+}
+
+.pdf-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.pdf-dropzone {
+  display: grid;
+  min-height: 21rem;
+  justify-items: center;
+  align-content: center;
+  gap: var(--space-3);
+  padding: var(--space-8);
+  border: 1px dashed var(--color-line-strong);
+  border-radius: var(--radius-inner);
+  background: var(--color-paper);
+  text-align: center;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.pdf-dropzone.is-dragging {
+  border-color: var(--color-teal);
+  background: #e9f2ee;
+}
+
+.pdf-dropzone-icon {
+  display: grid;
+  width: 3.5rem;
+  height: 3.5rem;
+  place-items: center;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-inner);
+  background: var(--color-surface);
+  color: var(--color-teal);
+  font-size: var(--type-small);
+  font-weight: 750;
+  letter-spacing: 0.05em;
+}
+
+.pdf-dropzone h3 {
+  margin: 0;
+  font-size: var(--type-heading);
+}
+
+.pdf-dropzone p {
+  margin: 0;
+  color: var(--color-muted);
+  line-height: 1.5;
+}
+
+.pdf-dropzone .pdf-limit-note {
+  margin-bottom: var(--space-2);
+  font-size: var(--type-caption);
+}
+
+.pdf-processing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-inner);
+  background: var(--color-paper);
+}
+
+.pdf-processing > div {
+  display: grid;
+  flex: 1;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--color-ink);
+  font-size: var(--type-small);
+}
+
+.pdf-processing progress {
+  width: 100%;
+  height: 0.65rem;
+  accent-color: var(--color-teal);
+}
+
+.pdf-spinner {
+  width: 1.6rem;
+  height: 1.6rem;
+  flex: none;
+  border: 3px solid var(--color-line);
+  border-top-color: var(--color-teal);
+  border-radius: 50%;
+  animation: pdf-spin 800ms linear infinite;
+}
+
+@keyframes pdf-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.pdf-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border-inline-start: 4px solid #a83c31;
+  background: #fff3ef;
+  color: #57241f;
+}
+
+.pdf-error p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.pdf-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-inner);
+  background: var(--color-paper);
+}
+
+.pdf-document-meta {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 10rem;
+}
+
+.pdf-document-meta span,
+.pdf-zoom-label {
+  color: var(--color-muted);
+  font-size: var(--type-caption);
+}
+
+.pdf-control-group,
+.pdf-document-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.pdf-control-group output {
+  min-width: 6.7rem;
+  color: var(--color-ink);
+  font-size: var(--type-small);
+  text-align: center;
+}
+
+.pdf-icon-button {
+  display: inline-grid;
+  width: 2.6rem;
+  min-height: 2.6rem;
+  place-items: center;
+  padding: 0;
+  font-size: 1.2rem;
+}
+
+.pdf-icon-button span {
+  line-height: 1;
+}
+
+.pdf-control-divider {
+  width: 1px;
+  height: 1.8rem;
+  margin-inline: var(--space-1);
+  background: var(--color-line-strong);
+}
+
+.pdf-viewer {
+  display: grid;
+  min-height: 24rem;
+  max-height: min(72vh, 58rem);
+  overflow: auto;
+  padding: var(--space-5);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-inner);
+  background: #e9e9e3;
+  place-items: start center;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.pdf-canvas {
+  display: block;
+  max-width: none;
+  background: white;
+  box-shadow: 0 0.5rem 1.5rem rgb(28 48 45 / 16%);
+}
+
+.pdf-page-error {
+  display: grid;
+  align-self: center;
+  justify-items: center;
+  gap: var(--space-3);
+  color: var(--color-muted);
+  text-align: center;
+}
+
+@media (max-width: 42rem) {
+  .pdf-workspace {
+    padding: var(--space-4);
+    border-radius: var(--radius-inner);
+  }
+
+  .pdf-workspace-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .pdf-workspace-header .pdf-secondary-button {
+    align-self: flex-start;
+  }
+
+  .pdf-dropzone {
+    min-height: 18rem;
+    padding: var(--space-5);
+  }
+
+  .pdf-processing,
+  .pdf-error {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .pdf-processing .pdf-secondary-button,
+  .pdf-error .pdf-secondary-button {
+    align-self: flex-start;
+  }
+
+  .pdf-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .pdf-control-group,
+  .pdf-document-actions {
+    justify-content: space-between;
+  }
+
+  .pdf-control-group output {
+    flex: 1;
+  }
+
+  .pdf-viewer {
+    min-height: 20rem;
+    max-height: 65vh;
+    padding: var(--space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdf-spinner {
+    animation: none;
+  }
+}

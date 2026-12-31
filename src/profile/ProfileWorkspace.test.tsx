@@ -199,7 +199,7 @@ it('curtains, confirms clearing, removes unsaved data, and does not restore it a
   })
   expect(screen.queryByDisplayValue(syntheticName)).toBeNull()
   expect(screen.getByRole('status').textContent).toMatch(
-    /private profile and form state cleared/i,
+    /private profile, document, and form state cleared/i,
   )
 
   unmount()

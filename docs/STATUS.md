@@ -304,6 +304,70 @@
 
 - Step 07 — PDF intake.
 
+## Step 07 — Secure PDF intake and preview
+
+- [x] Add a polished PDF dropzone and accessible file picker with reading/checking progress, cancel, retry, replace, remove, and current/empty/error states.
+- [x] Pin and bundle the maintained `pdfjs-dist@6.5.438` release with its local worker; process PDF bytes entirely in the browser.
+- [x] Reject wrong file types, oversized files, invalid headers, malformed or unsupported PDFs, encrypted PDFs, excessive page/widget counts, attachments, signatures, JavaScript/open actions, and unsupported active annotations.
+- [x] Disable XFA, PDF scripting/viewer behavior, annotation rendering, range/stream/autofetch, worker fetch, offscreen canvas, and WASM in PDF.js loading options.
+- [x] Enforce 10 MiB, 15 pages, 250 widgets, 8 megapixels per page, one active operation, 30-second intake, and 15-second render limits.
+- [x] Render the accepted PDF on a canvas with page navigation, zoom, fit-to-width, responsive layout, current-page status, and retry/page cleanup.
+- [x] Count an open PDF as private work; cancel stale intake/render work, reject rejected replacements, clear document state on session clear/pagehide/inactivity, and release document tasks and canvas references.
+- [x] Verify synthetic PDF fixtures through the real browser PDF.js worker and add focused Vitest coverage for intake, replacement, cancellation, private-work expiry, and canvas/page limits.
+- [x] Update the threat model and data-flow documentation for local PDF processing, downloaded files, shared devices, compromised hosting, browser extensions, and resource limitations.
+
+### Files
+
+- Added: `src/pdf/pdf-intake.ts`, `src/pdf/pdf-intake.test.ts`, `src/pdf/PdfWorkspace.tsx`, `src/pdf/PdfWorkspace.css`, `src/pdf/PdfWorkspace.test.tsx`, and `src/test-support/pdf-fixtures.ts`.
+- Updated: `package.json`, `package-lock.json`, `src/App.tsx`, `src/App.test.tsx`, `src/profile/ProfileWorkspace.tsx`, `src/profile/ProfileWorkspace.test.tsx`, `src/profile/usePrivateSession.ts`, `src/profile/usePrivateSession.test.tsx`, `docs/SECURITY.md`, and this status file.
+
+### Choices
+
+- Pinned `pdfjs-dist@6.5.438`, the current maintained release confirmed in npm metadata. The PDF.js worker URL is bundled by Vite, so document parsing and preview do not require a document network request.
+- Rejected replacements preserve the previously accepted document and canvas. Accepted replacements invalidate the old document, cancel active render tasks, and destroy the old PDF.js task.
+- PDF bytes and names remain in memory only. They are not copied to URL parameters, browser storage, telemetry, logs, or generated filenames. The app creates no PDF object URL.
+- PDF.js limits implement file/page/widget/canvas/time checks, but they are application and parser limits, not an OS-level memory sandbox or a strict cumulative heap limit.
+- Field extraction, field mapping, manual placement, matching, AI runtime, and PDF export are not implemented in this step.
+
+### Checks
+
+- `npm.cmd run verify` — `PASS`: ESLint, strict TypeScript, 11 Vitest files / 80 tests, and the production build all passed.
+- Real-worker browser checks — `PASS`: synthetic valid one-page and multipage PDFs rendered locally. A 3-page fixture supported next-page navigation and canvas rendering.
+- Safety browser checks — `PASS`: signatures, JavaScript, open actions, attachments, 16 pages, 251 widgets, malformed headers, wrong MIME/type, and a 10 MiB+ file were rejected. Rejected replacements preserved the existing valid 3-page document.
+- Cancellation browser check — `PASS`: cancelling a 15-page/250-widget local intake terminated the PDF worker and did not replace or destroy the existing accepted document.
+- Privacy browser checks — `PASS`: no external document requests were observed, URLs remained unchanged, and browser `localStorage` and `sessionStorage` had no new keys. An open PDF remained private work and participated in clear/session-expiry state.
+- Browser layout — `PASS`: inspected at 1440px, 390px, and 320px. The document viewport remained inside the page; the document root had no horizontal overflow at 320px or larger widths. The PDF canvas is vertically/sideways scrollable inside the viewer.
+- Browser interaction — `PASS`: the “Open blank PDF” action opened the workspace, valid PDF canvases rendered, and desktop/mobile controls remained reachable.
+- Automated browser limitation: this run used the integrated browser automation session rather than a separate Playwright/E2E runner. Physical mobile devices, Safari/Firefox, and assistive-technology screen-reader output were not tested.
+- Exact PowerShell verification commands:
+
+  ```powershell
+  Set-Location 'D:\KagazMukt'
+  npm.cmd run verify
+  npm.cmd run dev -- --host 127.0.0.1 --port 5173
+  ```
+
+### Manual verification checklist
+
+1. Open `http://127.0.0.1:5173/`.
+2. Choose **Open blank PDF**, then select or drag a harmless blank PDF under 10 MiB.
+3. Confirm the canvas renders, next/previous page works, zoom/fit controls work, and no network document request is made.
+4. Try a signed, attached, scripted, encrypted, or malformed PDF and confirm it is rejected while an existing valid PDF remains open.
+5. Try **Remove PDF**, then confirm the workspace returns to the open-PDF dropzone.
+6. Open a PDF, choose **Hide private values**, confirm the curtain covers it, reveal it, then use **Clear session** and confirm document state is removed.
+7. Repeat at a 320px or 390px viewport and confirm no root-page horizontal scroll or control clipping.
+
+### Blockers
+
+- None for Step 07.
+- Remaining limitation: PDF.js cannot provide a strict process-wide heap or decompression bomb limit. Complex documents can still consume browser resources; PDF.js parser defects remain a supply-chain/runtime risk. Cancellation and cleanup do not guarantee memory zeroization.
+- Remaining limitation: digital signatures and file attachments are detected by PDF.js metadata/annotations but the PDF format is complex; unknown/unsupported active structures must be rechecked as PDF.js and browser APIs evolve.
+- Remaining limitation: field extraction and export remain future work.
+
+### Next
+
+- Step 08 — Extract and label PDF fields. Do not implement Step 08 in this turn.
+
 ## Checklist
 
 - [x] 00 preflight
@@ -313,7 +377,7 @@
 - [x] 04 demo
 - [x] 05 profile
 - [x] 06 encrypted file
-- [ ] 07 PDF intake
+- [x] 07 PDF intake
 - [ ] 08 fields
 - [ ] 09 matching
 - [ ] 10 on-device AI
