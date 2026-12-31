@@ -425,7 +425,66 @@
 
 ### Next
 
-- Step 09 — Deterministic field matching. Do not implement Step 09 in this turn.
+- Step 09 — Deterministic field matching. Completed below.
+
+## Step 09 — Match fields before using AI
+
+- [x] Add one strict, pure deterministic matcher for sample forms and private PDFs. The matcher receives only normalized field metadata, section context, admissible field types, and available profile key names; unknown properties such as profile values are rejected.
+- [x] Apply exact labels, conservative aliases, and contextual policy rules before any machine learning. PIN code requires postal/address context; completion year requires education context.
+- [x] Return typed possible-match, missing-value, blocked-field, or unmatched-label results with a rule source and plain-language reason, never a confidence score.
+- [x] Abstain or block ambiguous, repeated ambiguous, invisible, conflicting, unsupported, instruction-like, protected, and type-conflicting fields.
+- [x] Resolve a profile value only after the user selects its candidate key, through the shared policy resolver. Selection does not approve the value.
+- [x] Replace sample-only fixture mappings with results from the shared matcher; connect real PDF fields to the same rules using profile key names only.
+- [x] Add 72 labeled synthetic cases spanning student applications, event sign-ups, and business forms, with separate 36-case tuning and held-out sets and at least 20 difficult cases.
+- [x] Require zero protected suggestions and report correct matches, wrong suggestions, abstentions, and blocked fields separately for both evaluation splits.
+- [x] Extend focused tests for aliases, context, protected/instruction-like labels, key selection, value-resolution boundaries, session isolation, contextual review/export, and real-PDF candidate display.
+
+### Files
+
+- Added: `src/matching/field-matcher.ts`, `src/matching/field-matcher.evaluation.ts`, and `src/matching/field-matcher.test.ts`.
+- Updated: `src/domain/schema.ts`, `src/policy/field-policy.ts`, `src/policy/field-policy.test.ts`, `src/policy/review-policy.test.ts`, `src/demo/demo-data.ts`, `src/demo/demo-state.ts`, `src/demo/DemoWorkspace.tsx`, `src/demo/DemoWorkspace.css`, `src/pdf/PdfWorkspace.tsx`, `src/pdf/PdfWorkspace.css`, `src/pdf/PdfWorkspace.test.tsx`, `src/profile/ProfileWorkspace.tsx`, `src/App.tsx`, `src/App.test.tsx`, `docs/SECURITY.md`, and this status file.
+
+### Choices
+
+- Added no dependencies. The matcher reuses the existing policy and profile schemas; matching state carries only key names and candidate metadata, never profile values.
+- Both sample forms and inspected PDF fields call the same matcher. Candidate values remain hidden until the user selects a proposed key; value resolution rechecks the field policy. An unresolved label stays blank, and a selected candidate is still not an approval.
+- Generic “Year” and “Name,” protected categories, conflicting/invisible evidence, and instruction-like text do not receive a candidate. Unsupported meanings require manual review. There is no AI or embedding model in this step.
+- Added optional section context to field descriptors so contextual policy decisions continue to be enforced during value resolution, review, and export.
+- Evaluation remains synthetic and deterministic: tuning and held-out fixtures are separate source sets, not live-form accuracy claims.
+
+### Checks
+
+- `npm.cmd run verify` — `PASS`: ESLint, strict TypeScript, 13 Vitest files / 106 tests, and the production build passed.
+- Evaluation — `PASS`: tuning: 20 correct matches, 0 wrong suggestions, 6 abstentions, 9 blocked fields, 0 protected suggestions, and 1 correctly identified missing value (9 protected fixtures). Held-out: 14 correct matches, 0 wrong suggestions, 3 abstentions, 19 blocked fields, 0 protected suggestions (19 protected fixtures).
+- Focused Step 09 tests — `PASS`: matcher, field policy, review policy, sample UI, and PDF UI; 5 files / 62 tests.
+- Browser inspection — `NOT RUN`: the browser tool could not launch because its local Playwright Chromium executable is not installed. No browser package or browser binary was installed as part of this step.
+- The production build still reports the existing large-chunk advisory (>500 kB after minification); the build completed successfully.
+- Exact PowerShell commands:
+
+  ```powershell
+  Set-Location 'D:\KagazMukt'
+  npm.cmd run verify
+  npm.cmd run dev -- --host 127.0.0.1 --port 5173
+  ```
+
+### Manual verification checklist
+
+1. In **Try a sample**, confirm the candidate rows for “Full name” and “Email address” ask you to select a key before showing the proposed field value. The fictional source-facts panel remains visible as part of the sample.
+2. Select a key, review its displayed value, then approve it and confirm only that reviewed value appears in the sample preview.
+3. Confirm the missing sample phone value stays blank, “Year” requires manual review, and “Signature” is blocked.
+4. Switch to the event sample and verify its choices are independent; reset both examples.
+5. In **My profile**, enter only synthetic data and open a blank PDF with an empty “Email address” widget. Confirm its candidate is visible but its profile value appears only after selecting the key.
+6. Try an ambiguous, unsupported, conflicting, or protected PDF label and confirm no candidate key appears.
+
+### Blockers and limitations
+
+- No implementation or verification blocker. Interactive browser inspection remains unverified because the local Playwright browser executable is missing; the full automated verification passed.
+- The matcher is conservative and English-label focused. It may abstain on valid but unfamiliar or multilingual labels; it does not use embeddings, establish correctness, approve values, or export PDFs.
+- Synthetic evaluation counts describe only the authored tuning and held-out cases; they are not a correctness guarantee for arbitrary forms.
+
+### Next
+
+- Step 10 — Add a real on-device embedding model only for uncertain English labels; preserve the value-free matching boundary.
 
 ## Checklist
 
@@ -438,7 +497,7 @@
 - [x] 06 encrypted file
 - [x] 07 PDF intake
 - [x] 08 fields
-- [ ] 09 matching
+- [x] 09 matching
 - [ ] 10 on-device AI
 - [ ] 11 review
 - [ ] 12 export

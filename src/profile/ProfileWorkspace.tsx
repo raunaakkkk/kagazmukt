@@ -737,8 +737,9 @@ export default function ProfileWorkspace({
           <h3 id="real-workflow-title">Your form workspace</h3>
           <p>
             Your profile is separate from the fictional examples. Open a blank
-            PDF to see a local preview and inspect blank text fields. Suggested
-            matches and autofill come in later steps.
+            PDF to see a local preview and inspect rule-based candidate keys.
+            Choose a candidate before its profile value is shown; every value
+            still needs explicit review before any later export.
           </p>
         </section>
       </div>
@@ -746,6 +747,7 @@ export default function ProfileWorkspace({
       <div hidden={!isPdfWorkspaceOpen}>
         <PdfWorkspace
           isVisible={isPdfWorkspaceOpen}
+          profile={profile}
           onClose={() => setIsPdfWorkspaceOpen(false)}
           onDocumentWorkChange={onDocumentWorkChange}
           sessionResetRevision={sessionResetRevision}

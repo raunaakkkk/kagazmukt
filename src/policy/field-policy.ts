@@ -2,10 +2,12 @@ import {
   CandidateSchema,
   DocumentSessionSchema,
   FieldDescriptorSchema,
+  ProfileSchema,
   ModelFieldInputSchema,
   PROFILE_FIELD_LABELS,
   ProfileFieldIdSchema,
   type FieldDescriptor,
+  type FieldSectionContext,
   type ModelFieldInput,
   type ProfileFieldId,
 } from '../domain/schema'
@@ -31,13 +33,29 @@ export type ModelInputResult =
   | { allowed: true; input: ModelFieldInput }
   | { allowed: false; code: PolicyBlockCode; reason: string }
 
+export type ProfileValueResolution =
+  | {
+      state: 'available'
+      profileFieldId: ProfileFieldId
+      value: string
+    }
+  | {
+      state: 'missing-value'
+      profileFieldId: ProfileFieldId
+      reason: string
+    }
+  | {
+      state: 'blocked-field'
+      reason: string
+    }
+
 const prohibitedLabelRules: ReadonlyArray<{
   pattern: RegExp
   reason: string
 }> = [
   {
     pattern:
-      /\b(?:password|passphrase|credentials?|secret|username|login credential|authentication token|auth token)\b/i,
+      /\b(?:password|passphrase|passcode|credentials?|secret|username|login credential|authentication token|auth token)\b/i,
     reason: 'Credentials and authentication secrets are not supported.',
   },
   {
@@ -57,7 +75,7 @@ const prohibitedLabelRules: ReadonlyArray<{
   },
   {
     pattern:
-      /\b(?:aadhaar|aadhar|pan|passport|social security|ssn|national id|government id|voter id|driver(?:s)? (?:license|licence)|tax id|identity(?: number)?|identifier|identification number|id number|id no|(?:student|application|registration|institution|membership|customer) id)\b/i,
+      /\b(?:aadhaar|aadhar|pan|passport|social security|social insurance|national insurance|ssn|national id|national identity|government id|voter id|driver(?:s)? (?:license|licence)|tax id|taxpayer (?:id|number)|tax identification number|identity(?: number)?|identifier|identification number|id number|id no|(?:student|application|registration|institution|membership|customer) (?:id|number|no))\b/i,
     reason: 'Identity and other identifier fields are not supported.',
   },
   {
@@ -72,13 +90,14 @@ const prohibitedLabelRules: ReadonlyArray<{
   },
   {
     pattern:
-      /\b(?:guardian|emergency contact|parent|father|mother|spouse|partner|next of kin|relationship)\b/i,
+      /\b(?:guardian|emergency contact|family member|parent|father|mother|spouse|partner|next of kin|relationship)\b/i,
     reason: 'Guardian, relationship, and emergency-contact fields stay blank.',
   },
 ]
 
 export function evaluateFieldPolicy(
   field: FieldDescriptor,
+  sectionContext: FieldSectionContext = field.sectionContext ?? 'general',
 ): FieldPolicyResult {
   if (field.isHidden) {
     return blocked('hidden', 'Hidden fields are not supported.')
@@ -97,14 +116,17 @@ export function evaluateFieldPolicy(
     }
   }
 
-  if (/\bpin(?: code)?\b/i.test(label) && !hasPostalContext(label)) {
+  if (
+    /\bpin(?: code)?\b/i.test(label) &&
+    !hasPostalContext(label, sectionContext)
+  ) {
     return blocked(
       'ambiguous-pin',
       'PIN is ambiguous; only a clearly labelled postal PIN code is supported.',
     )
   }
 
-  const profileFieldId = supportedFieldForLabel(label)
+  const profileFieldId = supportedFieldForLabel(label, sectionContext)
   if (profileFieldId === undefined) {
     return blocked(
       'unsupported',
@@ -214,6 +236,7 @@ export function validateCandidate(
 export function validateManualMapping(
   fieldInput: unknown,
   profileFieldIdInput: unknown,
+  sectionContext?: FieldSectionContext,
 ): FieldPolicyResult {
   const parsedField = FieldDescriptorSchema.safeParse(fieldInput)
   const parsedProfileFieldId = ProfileFieldIdSchema.safeParse(
@@ -223,7 +246,7 @@ export function validateManualMapping(
     return blocked('invalid-input', 'The manual mapping is invalid.')
   }
 
-  const policy = evaluateFieldPolicy(parsedField.data)
+  const policy = evaluateFieldPolicy(parsedField.data, sectionContext)
   if (!policy.allowed) {
     return policy
   }
@@ -237,7 +260,51 @@ export function validateManualMapping(
   return policy
 }
 
-function supportedFieldForLabel(label: string): ProfileFieldId | undefined {
+export function resolveProfileValue(
+  profileInput: unknown,
+  fieldInput: unknown,
+  profileFieldIdInput: unknown,
+  sectionContext?: FieldSectionContext,
+): ProfileValueResolution {
+  const profile = ProfileSchema.safeParse(profileInput)
+  const field = FieldDescriptorSchema.safeParse(fieldInput)
+  const profileFieldId = ProfileFieldIdSchema.safeParse(profileFieldIdInput)
+  if (!profile.success || !field.success || !profileFieldId.success) {
+    return {
+      state: 'blocked-field',
+      reason: 'The selected field or profile key is invalid.',
+    }
+  }
+
+  const mapping = validateManualMapping(
+    field.data,
+    profileFieldId.data,
+    sectionContext,
+  )
+  if (!mapping.allowed) {
+    return { state: 'blocked-field', reason: mapping.reason }
+  }
+
+  const value = profile.data.values[mapping.profileFieldId]
+  if (value === undefined) {
+    return {
+      state: 'missing-value',
+      profileFieldId: mapping.profileFieldId,
+      reason: `No ${PROFILE_FIELD_LABELS[mapping.profileFieldId]} value is available in this profile.`,
+    }
+  }
+
+  return {
+    state: 'available',
+    profileFieldId: mapping.profileFieldId,
+    value,
+  }
+}
+
+function supportedFieldForLabel(
+  label: string,
+  sectionContext: FieldSectionContext,
+): ProfileFieldId | undefined {
   if (
     /^(?:expected graduation year|expected year of graduation|anticipated graduation year|graduation year expected)$/.test(
       label,
@@ -245,7 +312,16 @@ function supportedFieldForLabel(label: string): ProfileFieldId | undefined {
   ) {
     return 'expectedGraduationYear'
   }
-  if (/^(?:full name|applicant name|student name|name)$/.test(label)) {
+  if (
+    sectionContext === 'education' &&
+    /^(?:year of completion|completion year)$/.test(label)
+  ) {
+    return 'expectedGraduationYear'
+  }
+  if (
+    /^(?:full name|applicant name|student name|name)$/.test(label) ||
+    (sectionContext === 'event' && /^(?:attendee name|attendee full name)$/.test(label))
+  ) {
     return 'fullName'
   }
   if (/^(?:given name|first name)$/.test(label)) {
@@ -254,10 +330,10 @@ function supportedFieldForLabel(label: string): ProfileFieldId | undefined {
   if (/^(?:family name|last name|surname)$/.test(label)) {
     return 'familyName'
   }
-  if (/^(?:e mail|email|email address)$/.test(label)) {
+  if (/^(?:e mail|e mail address|email|email address|contact email)$/.test(label)) {
     return 'email'
   }
-  if (/^(?:phone|phone number|telephone|telephone number|mobile|mobile number)$/.test(label)) {
+  if (/^(?:phone|phone number|telephone|telephone number|mobile|mobile no|mobile number)$/.test(label)) {
     return 'phone'
   }
   if (/^(?:address line 1|address line one|street address line 1)$/.test(label)) {
@@ -273,7 +349,7 @@ function supportedFieldForLabel(label: string): ProfileFieldId | undefined {
     return 'region'
   }
   if (
-    /^(?:postal code|post code|postcode|zip|zip code|postal pin code|pin code postal|pincode)$/.test(
+    /^(?:postal code|post code|postcode|zip|zip code|postal pin code|pin code postal|pin code|pincode)$/.test(
       label,
     )
   ) {
@@ -303,8 +379,14 @@ function supportedFieldForLabel(label: string): ProfileFieldId | undefined {
   return undefined
 }
 
-function hasPostalContext(label: string): boolean {
-  return /\b(?:postal|post code|postcode|zip|pincode)\b/i.test(label)
+function hasPostalContext(
+  label: string,
+  sectionContext: FieldSectionContext,
+): boolean {
+  return (
+    /\b(?:postal|post code|postcode|zip|pincode)\b/i.test(label) ||
+    (sectionContext === 'address' && /\bpin(?: code)?\b/i.test(label))
+  )
 }
 
 function normalizeLabel(label: string): string {

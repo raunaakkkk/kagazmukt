@@ -15,6 +15,7 @@ import {
   createReviewDecision,
   validateExportDecision,
 } from './review-policy'
+import { resolveProfileValue } from './field-policy'
 import {
   makeFieldDescriptor,
   makeProfile,
@@ -88,6 +89,38 @@ describe('review and export policy', () => {
         allowed: true,
         value: '001 204',
       })
+    }
+  })
+
+  it('preserves section context through value resolution, approval, and export policy', () => {
+    const field = {
+      ...makeFieldDescriptor('target-completion', 'Year of completion'),
+      sectionContext: 'education' as const,
+    }
+    const profile = makeProfile({ expectedGraduationYear: '2030' })
+    const resolution = resolveProfileValue(profile, field, 'expectedGraduationYear')
+    expect(resolution).toMatchObject({
+      state: 'available',
+      profileFieldId: 'expectedGraduationYear',
+      value: '2030',
+    })
+
+    const session = makeSession([field])
+    const result = createReviewDecision(
+      session,
+      field.id,
+      profile,
+      'expectedGraduationYear',
+      { type: 'approve' },
+    )
+    expect(result.allowed).toBe(true)
+    if (result.allowed) {
+      expect(
+        validateExportDecision(
+          makeSession([field], [], [result.decision]),
+          field.id,
+        ),
+      ).toEqual({ allowed: true, value: '2030' })
     }
   })
 

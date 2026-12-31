@@ -10,7 +10,7 @@ import App from './App'
 
 afterEach(cleanup)
 
-it('opens the sample with the keyboard and reviews an explicit example mapping', async () => {
+it('opens the sample with the keyboard and selects a deterministic candidate before approval', async () => {
   const user = userEvent.setup()
   render(<App />)
 
@@ -28,7 +28,9 @@ it('opens the sample with the keyboard and reviews an explicit example mapping',
       'Student workshop registration',
     ),
   ).toBeTruthy()
-  expect(screen.getAllByText('Explicit example mapping · not AI-generated')).toHaveLength(4)
+  expect(
+    screen.getAllByText(/deterministic rule, not a probability/),
+  ).toHaveLength(6)
   expect(
     within(screen.getByRole('region', { name: 'Sample profile' })).getByText(
       'saanvi.iyer@example.org',
@@ -36,6 +38,11 @@ it('opens the sample with the keyboard and reviews an explicit example mapping',
   ).toBeTruthy()
 
   const fullNameRow = screen.getByRole('article', { name: 'Full name' })
+  await user.click(
+    within(fullNameRow).getByRole('button', {
+      name: 'Select Full name key for Full name',
+    }),
+  )
   const approveButton = within(fullNameRow).getByRole('button', {
     name: 'Approve Full name',
   })
@@ -53,10 +60,20 @@ it('keeps edits on the current form and isolates the second sample session', asy
 
   const fullNameRow = screen.getByRole('article', { name: 'Full name' })
   await user.click(
+    within(fullNameRow).getByRole('button', {
+      name: 'Select Full name key for Full name',
+    }),
+  )
+  await user.click(
     within(fullNameRow).getByRole('button', { name: 'Approve Full name' }),
   )
 
   const emailRow = screen.getByRole('article', { name: 'Email address' })
+  await user.click(
+    within(emailRow).getByRole('button', {
+      name: 'Select Email key for Email address',
+    }),
+  )
   await user.click(
     within(emailRow).getByRole('button', { name: 'Edit Email address' }),
   )
@@ -93,7 +110,7 @@ it('keeps edits on the current form and isolates the second sample session', asy
     within(screen.getByRole('region', { name: 'Form preview' })).getAllByText(
       'Blank until approved',
     ),
-  ).toHaveLength(4)
+  ).toHaveLength(5)
 
   await user.click(screen.getByRole('button', { name: 'Student workshop' }))
   expect(
@@ -113,35 +130,43 @@ it('keeps missing, ambiguous, and prohibited fields blank in the review summary'
   render(<App />)
 
   const phoneRow = screen.getByRole('article', { name: 'Phone number' })
-  await user.click(
-    within(phoneRow).getByRole('button', { name: 'Approve Phone number' }),
-  )
+  expect(
+    within(phoneRow)
+      .getByRole('button', { name: 'Approve Phone number' })
+      .getAttribute('disabled'),
+  ).not.toBeNull()
   expect(within(phoneRow).getByText('Needs review')).toBeTruthy()
+  expect(within(phoneRow).getByText(/Missing value/)).toBeTruthy()
   expect(
     within(screen.getByRole('region', { name: 'Form preview' })).getAllByText(
       'Blank until approved',
     ),
-  ).toHaveLength(4)
+  ).toHaveLength(5)
 
   const yearRow = screen.getByRole('article', { name: 'Year' })
-  await user.click(within(yearRow).getByRole('button', { name: 'Approve Year' }))
-  expect(within(yearRow).getByText('Blocked')).toBeTruthy()
-  expect(within(yearRow).getByText(/could mean study year/i)).toBeTruthy()
+  expect(
+    within(yearRow).getByText(/Unmatched label · manual review/),
+  ).toBeTruthy()
+  expect(
+    within(yearRow)
+      .getByRole('button', { name: 'Approve Year' })
+      .getAttribute('disabled'),
+  ).not.toBeNull()
 
   const signatureRow = screen.getByRole('article', { name: 'Signature' })
-  await user.click(
-    within(signatureRow).getByRole('button', { name: 'Approve Signature' }),
-  )
   expect(within(signatureRow).getByText('Blocked')).toBeTruthy()
   expect(
-    within(signatureRow).getByText(/blocked and are never suggested/i),
+    within(signatureRow).getByText(/unsupported type/i),
   ).toBeTruthy()
 
+  const fullNameRow = screen.getByRole('article', { name: 'Full name' })
   await user.click(
-    within(screen.getByRole('article', { name: 'Full name' })).getByRole(
-      'button',
-      { name: 'Approve Full name' },
-    ),
+    within(fullNameRow).getByRole('button', {
+      name: 'Select Full name key for Full name',
+    }),
+  )
+  await user.click(
+    within(fullNameRow).getByRole('button', { name: 'Approve Full name' }),
   )
   await user.click(
     screen.getByRole('button', { name: 'Review summary, 1 approved' }),
@@ -153,7 +178,7 @@ it('keeps missing, ambiguous, and prohibited fields blank in the review summary'
   expect(within(summary).getByText('Fields still blank (5)')).toBeTruthy()
   expect(within(summary).getByText('Phone number')).toBeTruthy()
   expect(
-    within(summary).getByText(/missing from this sample profile/i),
+    within(summary).getByText(/profile value is missing/i),
   ).toBeTruthy()
 })
 
@@ -173,8 +198,14 @@ it('skips a suggestion and resets both isolated examples', async () => {
   ).toBeTruthy()
 
   await user.click(screen.getByRole('button', { name: 'Event registration' }))
+  const eventFullNameRow = screen.getByRole('article', { name: 'Full name' })
   await user.click(
-    within(screen.getByRole('article', { name: 'Full name' })).getByRole(
+    within(eventFullNameRow).getByRole('button', {
+      name: 'Select Full name key for Full name',
+    }),
+  )
+  await user.click(
+    within(eventFullNameRow).getByRole(
       'button',
       { name: 'Approve Full name' },
     ),
@@ -191,7 +222,7 @@ it('skips a suggestion and resets both isolated examples', async () => {
     within(screen.getByRole('region', { name: 'Form preview' })).getAllByText(
       'Blank until approved',
     ),
-  ).toHaveLength(4)
+  ).toHaveLength(5)
 
   await user.click(screen.getByRole('button', { name: 'Student workshop' }))
   expect(
@@ -218,7 +249,7 @@ it('opens privacy details and returns focus to the link with Escape', async () =
   expect(document.activeElement).toBe(heading)
   expect(
     screen.getByText(
-      /PDFs are parsed and previewed locally; blank text widgets are detected; matching suggestions and autofill are not implemented yet/i,
+      /PDFs are parsed and previewed locally; a deterministic matcher suggests candidate profile keys/i,
     ),
   ).toBeTruthy()
 

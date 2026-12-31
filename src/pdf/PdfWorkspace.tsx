@@ -8,14 +8,22 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import {
+  FieldDescriptorSchema,
   ProfileFieldIdSchema,
   PROFILE_FIELD_IDS,
   PROFILE_FIELD_LABELS,
+  type Profile,
   type ProfileFieldId,
 } from '../domain/schema'
 import {
+  resolveProfileValue,
   validateManualMapping,
 } from '../policy/field-policy'
+import {
+  createMatchFieldMetadata,
+  matchFormFields,
+  type FieldMatchCandidate,
+} from '../matching/field-matcher'
 import {
   ManualTextPlacementSchema,
   mergePdfTargetFields,
@@ -41,6 +49,7 @@ import {
 import './PdfWorkspace.css'
 
 interface PdfWorkspaceProps {
+  profile: Profile
   isVisible: boolean
   sessionResetRevision: number
   onDocumentWorkChange: (hasWork: boolean) => void
@@ -142,6 +151,7 @@ export function calculateRenderSettings(
 }
 
 export default function PdfWorkspace({
+  profile,
   isVisible,
   sessionResetRevision,
   onDocumentWorkChange,
@@ -162,6 +172,9 @@ export default function PdfWorkspace({
   const [isDragging, setIsDragging] = useState(false)
   const [renderRevision, setRenderRevision] = useState(0)
   const [targetFields, setTargetFields] = useState<PdfTargetField[]>([])
+  const [selectedMatchKeys, setSelectedMatchKeys] = useState<
+    Readonly<Partial<Record<string, ProfileFieldId>>>
+  >({})
   const [manualPlacements, setManualPlacements] = useState<
     ManualTextPlacement[]
   >([])
@@ -188,6 +201,7 @@ export default function PdfWorkspace({
   const renderSettledRef = useRef(Promise.resolve())
   const generationRef = useRef(0)
   const resetRevisionRef = useRef(sessionResetRevision)
+  const profileRevisionRef = useRef(profile.revision)
   const pointerGestureRef = useRef<PointerGesture | null>(null)
   const undoHistoryRef = useRef<ManualTextPlacement[][]>([])
   const placementSequenceRef = useRef(0)
@@ -211,6 +225,89 @@ export default function PdfWorkspace({
   const selectedPlacement = manualPlacements.find(
     (placement) => placement.id === selectedPlacementId,
   )
+  const profileKeyNames = PROFILE_FIELD_IDS.filter(
+    (fieldId) => profile.values[fieldId] !== undefined,
+  )
+  const pdfFieldDescriptors = targetFields.map((field) => {
+    const metadata = createMatchFieldMetadata({
+      id: field.id,
+      label: field.label,
+      sectionContext: field.nearbyContext,
+      fieldType: field.fieldType,
+      isVisible: !field.isHidden,
+      isPrefilled: field.isPrefilled,
+      isReadOnly: field.isReadOnly || field.isLocked,
+      hasContradictoryLabels: field.labelSource === 'conflict',
+    })
+    return {
+      field,
+      metadata,
+      descriptor: FieldDescriptorSchema.parse({
+        id: field.id,
+        label: field.label,
+        sectionContext: metadata.sectionContext,
+        isHidden: field.isHidden,
+        isPrefilled: field.isPrefilled,
+        isReadOnly: field.isReadOnly || field.isLocked,
+      }),
+    }
+  })
+  const pdfMatches = matchFormFields({
+    fields: pdfFieldDescriptors.map(({ metadata }) => metadata),
+    availableKeyNames: profileKeyNames,
+    admissibleFieldTypes: ['single-line-text'],
+  })
+
+  function getPdfMatch(targetFieldId: string): FieldMatchCandidate {
+    const match = pdfMatches.find(
+      (candidate) => candidate.targetFieldId === targetFieldId,
+    )
+    if (match === undefined) {
+      throw new Error(`Missing PDF matcher result for ${targetFieldId}.`)
+    }
+    return match
+  }
+
+  function getPdfResolvedValue(
+    targetFieldId: string,
+  ): string | undefined {
+    const selectedKey = selectedMatchKeys[targetFieldId]
+    if (selectedKey === undefined) return undefined
+    const target = pdfFieldDescriptors.find(
+      (item) => item.field.id === targetFieldId,
+    )
+    if (target === undefined) {
+      throw new Error(`Missing PDF field descriptor for ${targetFieldId}.`)
+    }
+    const resolution = resolveProfileValue(
+      profile,
+      target.descriptor,
+      selectedKey,
+    )
+    return resolution.state === 'available' ? resolution.value : undefined
+  }
+
+  function selectPdfCandidate(targetFieldId: string) {
+    const match = getPdfMatch(targetFieldId)
+    if (
+      (match.state !== 'possible-match' &&
+        match.state !== 'missing-value') ||
+      match.candidateKey === undefined
+    ) {
+      return
+    }
+    setSelectedMatchKeys((current) => ({
+      ...current,
+      [targetFieldId]: match.candidateKey,
+    }))
+  }
+
+  useEffect(() => {
+    if (profileRevisionRef.current !== profile.revision) {
+      profileRevisionRef.current = profile.revision
+      setSelectedMatchKeys({})
+    }
+  }, [profile.revision])
 
   useEffect(() => {
     const source = canvasRef.current
@@ -332,6 +429,7 @@ export default function PdfWorkspace({
     setPreviewErrorMessage('')
     setPageView(null)
     setTargetFields([])
+    setSelectedMatchKeys({})
     setManualPlacements([])
     setSelectedPlacementId('')
     setSelectedTargetId('')
@@ -359,6 +457,7 @@ export default function PdfWorkspace({
     setZoom(1)
     setPageView(null)
     setTargetFields([])
+    setSelectedMatchKeys({})
     setManualPlacements([])
     setSelectedPlacementId('')
     setSelectedTargetId('')
@@ -435,6 +534,7 @@ export default function PdfWorkspace({
         documentRef.current = nextDocument
         setDocument(nextDocument)
         setTargetFields(detectedFields)
+        setSelectedMatchKeys({})
         setManualPlacements([])
         setPageView(null)
         setSelectedPlacementId('')
@@ -607,6 +707,7 @@ export default function PdfWorkspace({
       documentRef.current = null
       setPageView(null)
       setTargetFields([])
+      setSelectedMatchKeys({})
       setManualPlacements([])
       if (current !== null) {
         void current.destroy().catch(() => {
@@ -1215,51 +1316,104 @@ export default function PdfWorkspace({
               </p>
             ) : (
               <ul className="pdf-target-list">
-                {targetFields.map((field) => (
-                  <li key={field.id}>
-                    <button
-                      aria-pressed={selectedTargetId === field.id}
-                      className="pdf-target-row"
-                      onClick={() => {
-                        setSelectedTargetId(field.id)
-                        const firstWidget = field.widgets[0]
-                        if (firstWidget !== undefined) {
-                          setPageNumber(firstWidget.pageNumber)
-                        }
-                      }}
-                      type="button"
-                    >
-                      <span>
-                        <strong>{field.label}</strong>
-                        <small>
-                          Page {field.widgets[0]?.pageNumber ?? '—'} ·{' '}
-                          {field.labelSource.replaceAll('-', ' ')}
-                          {field.required ? ' · required' : ''}
-                        </small>
-                        <small>
-                          {field.fieldType === 'single-line-text'
-                            ? 'Single-line text'
-                            : 'Unsupported control'}
-                          {field.maxLength !== undefined
-                            ? ` · up to ${field.maxLength} characters`
-                            : ''}
-                          {field.widgets.length > 1
-                            ? ` · ${field.widgets.length} shared placements`
-                            : ''}
-                        </small>
-                        {field.nearbyContext && (
-                          <small>Nearby printed text: {field.nearbyContext}</small>
-                        )}
-                        {field.reason && (
-                          <small className="pdf-target-reason">{field.reason}</small>
-                        )}
-                      </span>
-                      <span className={field.supported ? 'pdf-field-supported' : 'pdf-field-unsupported'}>
-                        {field.supported ? 'Text field' : 'Not supported'}
-                      </span>
-                    </button>
-                  </li>
-                ))}
+                {targetFields.map((field) => {
+                  const match = getPdfMatch(field.id)
+                  const selectedKey = selectedMatchKeys[field.id]
+                  const resolvedValue = getPdfResolvedValue(field.id)
+                  return (
+                    <li key={field.id}>
+                      <button
+                        aria-pressed={selectedTargetId === field.id}
+                        className="pdf-target-row"
+                        onClick={() => {
+                          setSelectedTargetId(field.id)
+                          const firstWidget = field.widgets[0]
+                          if (firstWidget !== undefined) {
+                            setPageNumber(firstWidget.pageNumber)
+                          }
+                        }}
+                        type="button"
+                      >
+                        <span>
+                          <strong>{field.label}</strong>
+                          <small>
+                            Page {field.widgets[0]?.pageNumber ?? '—'} ·{' '}
+                            {field.labelSource.replaceAll('-', ' ')}
+                            {field.required ? ' · required' : ''}
+                          </small>
+                          <small>
+                            {field.fieldType === 'single-line-text'
+                              ? 'Single-line text'
+                              : 'Unsupported control'}
+                            {field.maxLength !== undefined
+                              ? ` · up to ${field.maxLength} characters`
+                              : ''}
+                            {field.widgets.length > 1
+                              ? ` · ${field.widgets.length} shared placements`
+                              : ''}
+                          </small>
+                          {field.nearbyContext && (
+                            <small>
+                              Nearby printed text: {field.nearbyContext}
+                            </small>
+                          )}
+                          {field.reason && (
+                            <small className="pdf-target-reason">
+                              {field.reason}
+                            </small>
+                          )}
+                        </span>
+                        <span
+                          className={
+                            field.supported
+                              ? 'pdf-field-supported'
+                              : 'pdf-field-unsupported'
+                          }
+                        >
+                          {field.supported ? 'Text field' : 'Not supported'}
+                        </span>
+                      </button>
+                      <div className="pdf-match-result">
+                        <p>
+                          <strong>
+                            {match.state === 'possible-match'
+                              ? 'Possible match'
+                              : match.state === 'missing-value'
+                                ? 'Missing profile value'
+                                : match.state === 'blocked-field'
+                                  ? 'Blocked field'
+                                  : 'No match · manual review'}
+                          </strong>
+                          {' · '}
+                          {match.source.replaceAll('-', ' ')}
+                          {' · deterministic rule, not a probability'}
+                        </p>
+                        <p>{match.reason}</p>
+                        {(match.state === 'possible-match' ||
+                          match.state === 'missing-value') &&
+                          match.candidateKey !== undefined && (
+                            <button
+                              aria-label={`Select ${PROFILE_FIELD_LABELS[match.candidateKey]} key for ${field.label}`}
+                              className="pdf-secondary-button"
+                              disabled={selectedKey === match.candidateKey}
+                              onClick={() => selectPdfCandidate(field.id)}
+                              type="button"
+                            >
+                              {selectedKey === match.candidateKey
+                                ? `${PROFILE_FIELD_LABELS[match.candidateKey]} selected`
+                                : `Select ${PROFILE_FIELD_LABELS[match.candidateKey]}`}
+                            </button>
+                          )}
+                        <p className="pdf-matched-value">
+                          {selectedKey === undefined
+                            ? 'No profile value shown until you select the candidate key.'
+                            : resolvedValue ??
+                              'No value is available for the selected profile key.'}
+                        </p>
+                      </div>
+                    </li>
+                  )
+                })}
               </ul>
             )}
             <div className="pdf-manual-editor">

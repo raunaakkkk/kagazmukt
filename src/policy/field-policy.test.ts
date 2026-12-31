@@ -5,10 +5,15 @@ import {
   evaluateUntrustedField,
   prepareDocumentModelInput,
   prepareProfileModelInput,
+  resolveProfileValue,
   validateCandidate,
   validateManualMapping,
 } from './field-policy'
-import { makeFieldDescriptor, makeSession } from '../test-support/fixtures'
+import {
+  makeFieldDescriptor,
+  makeProfile,
+  makeSession,
+} from '../test-support/fixtures'
 
 describe('field policy', () => {
   it('applies prohibited-field rules before ordinary name matching', () => {
@@ -80,6 +85,76 @@ describe('field policy', () => {
     }
     expect(postal).toEqual({ allowed: true, profileFieldId: 'postalCode' })
     expect(pincode).toEqual({ allowed: true, profileFieldId: 'postalCode' })
+  })
+
+  it('handles conservative aliases and requires section context for contextual labels', () => {
+    const aliases = [
+      ['E-mail', 'general', 'email'],
+      ['Mobile no.', 'general', 'phone'],
+      ['College', 'general', 'institution'],
+      ['Programme', 'education', 'programme'],
+      ['Year of completion', 'education', 'expectedGraduationYear'],
+      ['Postal PIN code', 'address', 'postalCode'],
+      ['PIN code', 'address', 'postalCode'],
+    ] as const
+
+    aliases.forEach(([label, context, expected]) => {
+      expect(
+        evaluateFieldPolicy(
+          makeFieldDescriptor('field-alias', label),
+          context,
+        ),
+      ).toEqual({ allowed: true, profileFieldId: expected })
+    })
+    expect(
+      evaluateFieldPolicy(
+        makeFieldDescriptor('field-year-complete', 'Year of completion'),
+        'general',
+      ).allowed,
+    ).toBe(false)
+    expect(
+      evaluateFieldPolicy(makeFieldDescriptor('field-pin', 'PIN code')).allowed,
+    ).toBe(false)
+  })
+
+  it('blocks additional sensitive category synonyms before ordinary matching', () => {
+    for (const label of [
+      'National insurance number',
+      'Membership number',
+      'Tax identification number',
+      'Family member name',
+      'Passcode',
+    ]) {
+      expect(
+        evaluateFieldPolicy(makeFieldDescriptor('field-protected', label))
+          .allowed,
+      ).toBe(false)
+    }
+  })
+
+  it('resolves a profile value only after an allowed key is explicitly selected', () => {
+    const profile = makeProfile({ email: 'demo@example.org' })
+    const field = makeFieldDescriptor('field-email', 'E-mail')
+    expect(
+      resolveProfileValue(profile, field, 'email'),
+    ).toEqual({
+      state: 'available',
+      profileFieldId: 'email',
+      value: 'demo@example.org',
+    })
+    expect(
+      resolveProfileValue(profile, field, 'phone').state,
+    ).toBe('blocked-field')
+    expect(
+      resolveProfileValue(makeProfile(), field, 'email').state,
+    ).toBe('missing-value')
+    expect(
+      resolveProfileValue(
+        profile,
+        makeFieldDescriptor('field-password', 'Password'),
+        'email',
+      ).state,
+    ).toBe('blocked-field')
   })
 
   it('fails closed with a visible reason for unsupported labels', () => {

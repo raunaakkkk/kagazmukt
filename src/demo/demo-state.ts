@@ -1,15 +1,20 @@
 import {
   DocumentSessionSchema,
   ReviewDecisionSchema,
+  PROFILE_FIELD_IDS,
   type DocumentSession,
   type Profile,
   type ReviewDecision,
   type SessionRevisions,
 } from '../domain/schema'
-import { evaluateFieldPolicy, validateManualMapping } from '../policy/field-policy'
+import {
+  createMatchFieldMetadata,
+  matchFormFields,
+  type FieldMatchCandidate,
+  type MatchTargetType,
+} from '../matching/field-matcher'
 import {
   demoForms,
-  type DemoFieldFixture,
   type DemoFormId,
 } from './demo-data'
 
@@ -17,6 +22,10 @@ export interface DemoSessionState {
   formId: DemoFormId
   profile: Profile
   document: DocumentSession
+  matches: readonly FieldMatchCandidate[]
+  selectedProfileKeys: Readonly<
+    Partial<Record<string, (typeof PROFILE_FIELD_IDS)[number]>>
+  >
   initialDecisions: readonly ReviewDecision[]
 }
 
@@ -30,20 +39,53 @@ const initialRevisions: SessionRevisions = {
 
 export function createDemoSession(formId: DemoFormId): DemoSessionState {
   const fixture = demoForms[formId]
+  const availableKeyNames = PROFILE_FIELD_IDS.filter(
+    (fieldId) => fixture.profile.values[fieldId] !== undefined,
+  )
   const document = DocumentSessionSchema.parse({
     id: `demo-${formId}`,
     revisions: initialRevisions,
-    fields: fixture.fields.map(({ field }) => field),
+    fields: fixture.fields.map(({ field, sectionContext }) => ({
+      ...field,
+      sectionContext,
+    })),
     candidates: [],
     decisions: [],
   })
-  const initialDecisions = fixture.fields.map((fieldFixture) =>
-    createInitialDecision(fieldFixture, fixture.profile, document),
+  const matches = matchFormFields({
+    fields: fixture.fields.map(({ field, sectionContext, fieldType }) =>
+      createMatchFieldMetadata({
+        id: field.id,
+        label: field.label,
+        sectionContext,
+        fieldType,
+        isVisible: !field.isHidden,
+        isPrefilled: field.isPrefilled,
+        isReadOnly: field.isReadOnly,
+      }),
+    ),
+    availableKeyNames,
+    admissibleFieldTypes: [
+      'single-line-text',
+      'email',
+      'telephone',
+      'postal-code',
+      'multiline-text',
+    ] satisfies MatchTargetType[],
+  })
+  const initialDecisions = fixture.fields.map(({ field }) =>
+    createInitialDecision(
+      field.id,
+      matches.find((match) => match.targetFieldId === field.id),
+      document,
+    ),
   )
 
   return {
     formId,
     profile: fixture.profile,
+    matches,
+    selectedProfileKeys: {},
     document: DocumentSessionSchema.parse({
       ...document,
       decisions: initialDecisions,
@@ -60,39 +102,22 @@ export function createDemoSessions(): Record<DemoFormId, DemoSessionState> {
 }
 
 function createInitialDecision(
-  fieldFixture: DemoFieldFixture,
-  profile: Profile,
+  targetFieldId: string,
+  match: FieldMatchCandidate | undefined,
   document: DocumentSession,
 ): ReviewDecision {
-  const { field, sourceFieldId, explanation } = fieldFixture
-  const policy = evaluateFieldPolicy(field)
-  if (!policy.allowed) {
-    return blockedDecision(field.id, document, explanation || policy.reason)
+  if (match === undefined) {
+    throw new Error(`Missing match result for demo field ${targetFieldId}.`)
+  }
+  if (match.state === 'blocked-field') {
+    return blockedDecision(targetFieldId, document, match.reason)
   }
 
-  if (sourceFieldId === undefined) {
-    return blockedDecision(
-      field.id,
-      document,
-      explanation || 'There is no explicit example mapping for this field.',
-    )
-  }
-
-  const mapping = validateManualMapping(field, sourceFieldId)
-  if (!mapping.allowed) {
-    return blockedDecision(field.id, document, mapping.reason)
-  }
-
-  const value = profile.values[sourceFieldId]
   return ReviewDecisionSchema.parse({
-    targetFieldId: field.id,
+    targetFieldId,
     status: 'pending',
-    sourceFieldId,
     revisions: document.revisions,
-    reason:
-      value === undefined
-        ? explanation
-        : `${explanation} Review before using it.`,
+    reason: match.reason,
   })
 }
 

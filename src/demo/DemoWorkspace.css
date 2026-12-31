@@ -88,6 +88,19 @@
   color: var(--color-teal);
 }
 
+.demo-reset:disabled,
+.summary-toggle:disabled,
+.example-choice:disabled,
+.action-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+.action-button:disabled:hover {
+  border-color: var(--color-line-strong);
+  color: var(--color-ink);
+}
+
 .demo-toolbar {
   align-items: center;
   margin-top: var(--space-6);

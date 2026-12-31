@@ -2,16 +2,17 @@ import {
   FieldDescriptorSchema,
   ProfileSchema,
   type FieldDescriptor,
+  type FieldSectionContext,
   type Profile,
-  type ProfileFieldId,
 } from '../domain/schema'
+import type { MatchTargetType } from '../matching/field-matcher'
 
 export type DemoFormId = 'student-workshop' | 'event-registration'
 
 export interface DemoFieldFixture {
   field: FieldDescriptor
-  sourceFieldId?: ProfileFieldId
-  explanation: string
+  sectionContext: FieldSectionContext
+  fieldType: MatchTargetType
 }
 
 export interface DemoFormFixture {
@@ -39,7 +40,7 @@ export const demoForms = {
     shortLabel: 'Student workshop',
     title: 'Student workshop registration',
     description:
-      'A fictional registration form with example mappings for common details.',
+      'A fictional registration form matched with conservative, local rules. Every candidate needs your review.',
     profile: ProfileSchema.parse({
       id: 'demo-student-profile',
       revision: 0,
@@ -52,37 +53,33 @@ export const demoForms = {
     fields: [
       {
         field: makeField('student-full-name', 'Full name'),
-        sourceFieldId: 'fullName',
-        explanation:
-          'Example mapping: the form asks for a full name, so it points to the supplied full-name field.',
+        sectionContext: 'application',
+        fieldType: 'single-line-text',
       },
       {
         field: makeField('student-email', 'Email address'),
-        sourceFieldId: 'email',
-        explanation:
-          'Example mapping: an email address is paired with the email field.',
+        sectionContext: 'contact',
+        fieldType: 'email',
       },
       {
         field: makeField('student-institution', 'Institution'),
-        sourceFieldId: 'institution',
-        explanation:
-          'Example mapping: the institution label is paired with the institution field.',
+        sectionContext: 'education',
+        fieldType: 'single-line-text',
       },
       {
         field: makeField('student-phone', 'Phone number'),
-        sourceFieldId: 'phone',
-        explanation:
-          'No phone number is present in this fictional profile. Nothing is invented.',
+        sectionContext: 'contact',
+        fieldType: 'telephone',
       },
       {
         field: makeField('student-year', 'Year'),
-        explanation:
-          '“Year” could mean study year or expected graduation year. The label is unclear, so it stays blank.',
+        sectionContext: 'education',
+        fieldType: 'single-line-text',
       },
       {
         field: makeField('student-signature', 'Signature'),
-        explanation:
-          'Signature fields are blocked and are never suggested for autofill.',
+        sectionContext: 'application',
+        fieldType: 'unsupported',
       },
     ],
   },
@@ -91,7 +88,7 @@ export const demoForms = {
     shortLabel: 'Event registration',
     title: 'Community event registration',
     description:
-      'A separate fictional admin example; its details never mix with the workshop sample.',
+      'A separate fictional event form using the same local matching rules; its session remains isolated.',
     profile: ProfileSchema.parse({
       id: 'demo-event-profile',
       revision: 0,
@@ -104,37 +101,33 @@ export const demoForms = {
     fields: [
       {
         field: makeField('event-full-name', 'Full name'),
-        sourceFieldId: 'fullName',
-        explanation:
-          'Example mapping: the form asks for a full name, so it points to the supplied full-name field.',
+        sectionContext: 'event',
+        fieldType: 'single-line-text',
       },
       {
         field: makeField('event-email', 'Email address'),
-        sourceFieldId: 'email',
-        explanation:
-          'Example mapping: an email address is paired with the email field.',
+        sectionContext: 'contact',
+        fieldType: 'email',
       },
       {
         field: makeField('event-institution', 'Institution'),
-        sourceFieldId: 'institution',
-        explanation:
-          'Example mapping: the institution label is paired with the institution field.',
+        sectionContext: 'event',
+        fieldType: 'single-line-text',
       },
       {
         field: makeField('event-phone', 'Phone number'),
-        sourceFieldId: 'phone',
-        explanation:
-          'No phone number is present in this fictional profile. Nothing is invented.',
+        sectionContext: 'contact',
+        fieldType: 'telephone',
       },
       {
         field: makeField('event-year', 'Year'),
-        explanation:
-          '“Year” is unclear in this form, so no study or graduation year is suggested.',
+        sectionContext: 'event',
+        fieldType: 'single-line-text',
       },
       {
         field: makeField('event-signature', 'Signature'),
-        explanation:
-          'Signature fields are blocked and are never suggested for autofill.',
+        sectionContext: 'event',
+        fieldType: 'unsupported',
       },
     ],
   },

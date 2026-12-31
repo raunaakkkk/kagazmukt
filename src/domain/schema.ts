@@ -27,6 +27,18 @@ export const PROFILE_FIELD_IDS = [
 export const ProfileFieldIdSchema = z.enum(PROFILE_FIELD_IDS)
 export type ProfileFieldId = z.infer<typeof ProfileFieldIdSchema>
 
+export const FieldSectionContextSchema = z.enum([
+  'general',
+  'education',
+  'address',
+  'contact',
+  'application',
+  'event',
+  'business',
+  'untrusted',
+])
+export type FieldSectionContext = z.infer<typeof FieldSectionContextSchema>
+
 export const StableIdSchema = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{0,63}$/)
@@ -70,6 +82,7 @@ export const FieldDescriptorSchema = z
   .object({
     id: StableIdSchema,
     label: FieldLabelSchema,
+    sectionContext: FieldSectionContextSchema.optional(),
     isHidden: z.boolean(),
     isPrefilled: z.boolean(),
     isReadOnly: z.boolean(),

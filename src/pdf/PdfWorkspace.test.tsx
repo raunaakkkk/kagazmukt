@@ -15,6 +15,7 @@ import type {
   PdfIntakeProgress,
 } from './pdf-intake'
 import type { PdfTargetField } from './pdf-fields'
+import type { Profile } from '../domain/schema'
 
 const intakeMocks = vi.hoisted(() => ({
   createPdfIntakeOperation: vi.fn(),
@@ -41,6 +42,11 @@ interface PendingIntake {
 }
 
 const pendingIntakes: PendingIntake[] = []
+const pdfTestProfile: Profile = {
+  id: 'pdf-test-profile',
+  revision: 0,
+  values: { email: 'demo@example.org' },
+}
 
 function createPdfDocument(
   pageCount: number,
@@ -138,9 +144,10 @@ it('lists PDF widgets and creates a reviewed, policy-approved manual text area',
     ],
     [],
   )
-  const { container } = render(
+  const { container, rerender } = render(
     <PdfWorkspace
       isVisible
+      profile={pdfTestProfile}
       onClose={vi.fn()}
       onDocumentWorkChange={vi.fn()}
       sessionResetRevision={0}
@@ -164,6 +171,34 @@ it('lists PDF widgets and creates a reviewed, policy-approved manual text area',
   expect(
     screen.getByText(/scanned pages can be used as visual templates/i),
   ).toBeTruthy()
+  expect(screen.queryByText('demo@example.org')).toBeNull()
+  await user.click(
+    screen.getByRole('button', {
+      name: 'Select Email key for Email address',
+    }),
+  )
+  expect(screen.getByText('demo@example.org')).toBeTruthy()
+  rerender(
+    <PdfWorkspace
+      isVisible
+      profile={{
+        ...pdfTestProfile,
+        revision: 1,
+        values: { email: 'updated@example.org' },
+      }}
+      onClose={vi.fn()}
+      onDocumentWorkChange={vi.fn()}
+      sessionResetRevision={0}
+    />,
+  )
+  expect(screen.queryByText('demo@example.org')).toBeNull()
+  expect(screen.queryByText('updated@example.org')).toBeNull()
+  await user.click(
+    screen.getByRole('button', {
+      name: 'Select Email key for Email address',
+    }),
+  )
+  expect(screen.getByText('updated@example.org')).toBeTruthy()
   expect(
     await screen.findByRole('img', { name: 'Magnified printed page region' }),
   ).toBeTruthy()
@@ -268,6 +303,7 @@ it('renders a multipage document and supports page, zoom, fit, and removal contr
   const { container } = render(
     <PdfWorkspace
       isVisible
+      profile={pdfTestProfile}
       onClose={vi.fn()}
       onDocumentWorkChange={onDocumentWorkChange}
       sessionResetRevision={0}
@@ -313,6 +349,7 @@ it('preserves the current PDF when a replacement is rejected', async () => {
   const { container } = render(
     <PdfWorkspace
       isVisible
+      profile={pdfTestProfile}
       onClose={vi.fn()}
       onDocumentWorkChange={vi.fn()}
       sessionResetRevision={0}
@@ -355,6 +392,7 @@ it('cancels a stale intake, releases its result, and refuses overlapping work', 
   const { container } = render(
     <PdfWorkspace
       isVisible
+      profile={pdfTestProfile}
       onClose={vi.fn()}
       onDocumentWorkChange={vi.fn()}
       sessionResetRevision={0}

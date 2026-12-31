@@ -7,10 +7,8 @@ import {
   type ReviewDecision,
 } from '../domain/schema'
 import { createReviewDecision } from '../policy/review-policy'
-import {
-  evaluateFieldPolicy,
-  validateManualMapping,
-} from '../policy/field-policy'
+import { resolveProfileValue } from '../policy/field-policy'
+import type { FieldMatchCandidate } from '../matching/field-matcher'
 import {
   demoForms,
   demoFormOrder,
@@ -25,11 +23,14 @@ import './DemoWorkspace.css'
 
 interface ReviewRowProps {
   fieldFixture: DemoFieldFixture
-  profile: DemoSessionState['profile']
+  match: FieldMatchCandidate
+  selectedKey: ReviewDecision['sourceFieldId']
+  resolvedValue: string | undefined
   decision: ReviewDecision
   editing: boolean
   editDraft: string
   onApprove: () => void
+  onSelectKey: () => void
   onEdit: () => void
   onSkip: () => void
   onUndo: () => void
@@ -71,8 +72,9 @@ function getStatusLabel(decision: ReviewDecision): string {
 }
 
 function getProposedValue(
-  fieldFixture: DemoFieldFixture,
-  profile: DemoSessionState['profile'],
+  match: FieldMatchCandidate,
+  selectedKey: ReviewDecision['sourceFieldId'],
+  resolvedValue: string | undefined,
   decision: ReviewDecision,
 ): string {
   if (isApproved(decision)) {
@@ -84,18 +86,16 @@ function getProposedValue(
   if (decision.status === 'blocked') {
     return 'Not suggested; destination stays blank.'
   }
-  if (fieldFixture.sourceFieldId === undefined) {
-    return 'No example mapping.'
+  if (selectedKey === undefined) {
+    return match.candidateKey === undefined
+      ? 'No key was suggested. Manual review is required.'
+      : 'Select the candidate key to view its value.'
   }
 
-  return (
-    profile.values[fieldFixture.sourceFieldId] ??
-    'No value in this sample profile.'
-  )
+  return resolvedValue ?? 'No value is available for the selected key.'
 }
 
 function getDecisionExplanation(
-  fieldFixture: DemoFieldFixture,
   decision: ReviewDecision,
 ): string {
   if (decision.reason !== undefined) {
@@ -107,7 +107,20 @@ function getDecisionExplanation(
   if (decision.status === 'edited-and-approved') {
     return 'Edited value applies to this sample form only. The sample profile is unchanged.'
   }
-  return fieldFixture.explanation
+  return 'This field still needs your review.'
+}
+
+function getMatchStateLabel(match: FieldMatchCandidate): string {
+  switch (match.state) {
+    case 'possible-match':
+      return 'Possible match'
+    case 'missing-value':
+      return 'Missing value'
+    case 'blocked-field':
+      return 'Blocked field'
+    case 'unmatched-label':
+      return 'Unmatched label · manual review'
+  }
 }
 
 function replaceDecision(
@@ -149,11 +162,14 @@ function createBlockedDecision(
 
 function ReviewRow({
   fieldFixture,
-  profile,
+  match,
+  selectedKey,
+  resolvedValue,
   decision,
   editing,
   editDraft,
   onApprove,
+  onSelectKey,
   onEdit,
   onSkip,
   onUndo,
@@ -161,13 +177,20 @@ function ReviewRow({
   onCancel,
   onDraftChange,
 }: ReviewRowProps) {
-  const { field, sourceFieldId } = fieldFixture
+  const { field } = fieldFixture
   const rowHeadingId = `review-heading-${field.id}`
   const sourceLabel =
-    sourceFieldId === undefined
-      ? 'No source selected'
-      : PROFILE_FIELD_LABELS[sourceFieldId]
-  const proposedValue = getProposedValue(fieldFixture, profile, decision)
+    selectedKey === undefined
+      ? match.candidateKey === undefined
+        ? 'No key selected'
+        : `Candidate key: ${PROFILE_FIELD_LABELS[match.candidateKey]}`
+      : PROFILE_FIELD_LABELS[selectedKey]
+  const proposedValue = getProposedValue(
+    match,
+    selectedKey,
+    resolvedValue,
+    decision,
+  )
 
   return (
     <article
@@ -200,13 +223,33 @@ function ReviewRow({
       </dl>
 
       <p className="review-explanation">
-        {getDecisionExplanation(fieldFixture, decision)}
+        {getDecisionExplanation(decision)}
       </p>
       <p className="mapping-label">
-        {sourceFieldId === undefined
-          ? 'No example mapping · left blank'
-          : 'Explicit example mapping · not AI-generated'}
+        {getMatchStateLabel(match)} ·{' '}
+        {match.source === 'none' || match.source === 'field-policy'
+          ? 'no matching rule'
+          : match.source.replaceAll('-', ' ')}
+        {' · deterministic rule, not a probability'}
       </p>
+      {(match.state === 'possible-match' ||
+        match.state === 'missing-value') &&
+        match.candidateKey !== undefined && (
+          <div className="match-candidate">
+            <p>{match.reason}</p>
+            <button
+              aria-label={`Select ${PROFILE_FIELD_LABELS[match.candidateKey]} key for ${field.label}`}
+              className="action-button"
+              disabled={selectedKey === match.candidateKey}
+              onClick={onSelectKey}
+              type="button"
+            >
+              {selectedKey === match.candidateKey
+                ? `${PROFILE_FIELD_LABELS[match.candidateKey]} key selected`
+                : `Select ${PROFILE_FIELD_LABELS[match.candidateKey]} key`}
+            </button>
+          </div>
+        )}
 
       {editing && (
         <form className="demo-edit-form" onSubmit={onSave}>
@@ -243,6 +286,11 @@ function ReviewRow({
         <button
           aria-label={`Approve ${field.label}`}
           className="action-button action-button--approve"
+          disabled={
+            selectedKey === undefined ||
+            resolvedValue === undefined ||
+            decision.status === 'blocked'
+          }
           onClick={onApprove}
           type="button"
         >
@@ -251,6 +299,7 @@ function ReviewRow({
         <button
           aria-label={`Edit ${field.label}`}
           className="action-button"
+          disabled={selectedKey === undefined || decision.status === 'blocked'}
           onClick={onEdit}
           type="button"
         >
@@ -319,47 +368,122 @@ function DemoWorkspace() {
     return fieldFixture
   }
 
+  function getMatch(targetFieldId: string): FieldMatchCandidate {
+    const match = activeSession.matches.find(
+      (candidate) => candidate.targetFieldId === targetFieldId,
+    )
+    if (match === undefined) {
+      throw new Error(`Missing matcher result for ${targetFieldId}.`)
+    }
+    return match
+  }
+
+  function getResolvedValue(fieldFixture: DemoFieldFixture): string | undefined {
+    const selectedKey =
+      activeSession.selectedProfileKeys[fieldFixture.field.id]
+    if (selectedKey === undefined) return undefined
+
+    const resolution = resolveProfileValue(
+      activeSession.profile,
+      fieldFixture.field,
+      selectedKey,
+    )
+    return resolution.state === 'available' ? resolution.value : undefined
+  }
+
+  function selectCandidateKey(fieldFixture: DemoFieldFixture) {
+    const targetFieldId = fieldFixture.field.id
+    const match = getMatch(targetFieldId)
+    if (
+      (match.state !== 'possible-match' &&
+        match.state !== 'missing-value') ||
+      match.candidateKey === undefined
+    ) {
+      setAnnouncement(`${fieldFixture.field.label}: no profile key can be selected.`)
+      return
+    }
+
+    const resolution = resolveProfileValue(
+      activeSession.profile,
+      fieldFixture.field,
+      match.candidateKey,
+    )
+    if (resolution.state === 'blocked-field') {
+      updateDecision(
+        targetFieldId,
+        createBlockedDecision(targetFieldId, activeSession, resolution.reason),
+      )
+      setAnnouncement(`${fieldFixture.field.label}: ${resolution.reason}`)
+      return
+    }
+
+    const reason =
+      resolution.state === 'missing-value' ? resolution.reason : match.reason
+    const decision = ReviewDecisionSchema.parse({
+      targetFieldId,
+      status: 'pending',
+      sourceFieldId: match.candidateKey,
+      revisions: activeSession.document.revisions,
+      reason,
+    })
+    updateActiveSession((session) => ({
+      ...replaceDecision(session, targetFieldId, decision),
+      selectedProfileKeys: {
+        ...session.selectedProfileKeys,
+        [targetFieldId]: match.candidateKey,
+      },
+    }))
+    setAnnouncement(
+      resolution.state === 'available'
+        ? `${fieldFixture.field.label}: candidate key selected. Review the value before approval.`
+        : `${fieldFixture.field.label}: ${resolution.reason}`,
+    )
+  }
+
   function applyReview(
     targetFieldId: string,
     action: { type: 'approve' } | { type: 'edit-and-approve'; value: string },
   ) {
     const fieldFixture = getFieldFixture(targetFieldId)
-    const policy = evaluateFieldPolicy(fieldFixture.field)
-    if (!policy.allowed) {
-      const reason = fieldFixture.explanation || policy.reason
-      updateDecision(
-        targetFieldId,
-        createBlockedDecision(targetFieldId, activeSession, reason),
-      )
-      setAnnouncement(`${fieldFixture.field.label}: ${reason}`)
-      setEditingFieldId(null)
+    const selectedKey = activeSession.selectedProfileKeys[targetFieldId]
+    if (selectedKey === undefined) {
+      setAnnouncement(`${fieldFixture.field.label}: select a candidate key first.`)
+      return
+    }
+    const match = getMatch(targetFieldId)
+    if (match.candidateKey !== selectedKey) {
+      setAnnouncement(`${fieldFixture.field.label}: candidate changed; review it again.`)
       return
     }
 
-    if (fieldFixture.sourceFieldId === undefined) {
-      const reason =
-        fieldFixture.explanation ||
-        'There is no explicit example mapping for this field. It stays blank.'
-      updateDecision(
-        targetFieldId,
-        createBlockedDecision(targetFieldId, activeSession, reason),
-      )
-      setAnnouncement(`${fieldFixture.field.label}: ${reason}`)
-      setEditingFieldId(null)
-      return
-    }
-
-    const mapping = validateManualMapping(
+    const resolution = resolveProfileValue(
+      activeSession.profile,
       fieldFixture.field,
-      fieldFixture.sourceFieldId,
+      selectedKey,
     )
-    if (!mapping.allowed) {
+    if (resolution.state === 'blocked-field') {
       updateDecision(
         targetFieldId,
-        createBlockedDecision(targetFieldId, activeSession, mapping.reason),
+        createBlockedDecision(targetFieldId, activeSession, resolution.reason),
       )
-      setAnnouncement(`${fieldFixture.field.label}: ${mapping.reason}`)
+      setAnnouncement(`${fieldFixture.field.label}: ${resolution.reason}`)
       setEditingFieldId(null)
+      return
+    }
+
+    if (action.type === 'approve' && resolution.state !== 'available') {
+      const decision = ReviewDecisionSchema.parse({
+        targetFieldId,
+        status: 'pending',
+        sourceFieldId: selectedKey,
+        revisions: activeSession.document.revisions,
+        reason: resolution.reason,
+      })
+      updateDecision(
+        targetFieldId,
+        decision,
+      )
+      setAnnouncement(`${fieldFixture.field.label}: ${resolution.reason}`)
       return
     }
 
@@ -367,7 +491,7 @@ function DemoWorkspace() {
       activeSession.document,
       targetFieldId,
       activeSession.profile,
-      fieldFixture.sourceFieldId,
+      selectedKey,
       action,
     )
     if (result.decision !== undefined) {
@@ -386,13 +510,9 @@ function DemoWorkspace() {
   function startEditing(fieldFixture: DemoFieldFixture) {
     const decision = getDecision(activeSession, fieldFixture.field.id)
     const existingValue = isApproved(decision) ? decision.value : undefined
+    const resolvedValue = getResolvedValue(fieldFixture)
     setEditingFieldId(fieldFixture.field.id)
-    setEditDraft(
-      existingValue ??
-        (fieldFixture.sourceFieldId === undefined
-          ? ''
-          : (activeSession.profile.values[fieldFixture.sourceFieldId] ?? '')),
-    )
+    setEditDraft(existingValue ?? resolvedValue ?? '')
     setAnnouncement(`Editing ${fieldFixture.field.label} for this form only.`)
   }
 
@@ -400,7 +520,8 @@ function DemoWorkspace() {
     const decision = ReviewDecisionSchema.parse({
       targetFieldId: fieldFixture.field.id,
       status: 'skipped',
-      sourceFieldId: fieldFixture.sourceFieldId,
+      sourceFieldId:
+        activeSession.selectedProfileKeys[fieldFixture.field.id],
       revisions: activeSession.document.revisions,
       reason: 'Skipped by you. The destination stays blank.',
     })
@@ -420,6 +541,11 @@ function DemoWorkspace() {
     }
 
     updateDecision(fieldFixture.field.id, initialDecision)
+    updateActiveSession((session) => {
+      const selectedProfileKeys = { ...session.selectedProfileKeys }
+      delete selectedProfileKeys[fieldFixture.field.id]
+      return { ...session, selectedProfileKeys }
+    })
     if (editingFieldId === fieldFixture.field.id) {
       setEditingFieldId(null)
     }
@@ -587,6 +713,8 @@ function DemoWorkspace() {
                 editDraft={editDraft}
                 editing={editingFieldId === fieldFixture.field.id}
                 fieldFixture={fieldFixture}
+                match={getMatch(fieldFixture.field.id)}
+                onSelectKey={() => selectCandidateKey(fieldFixture)}
                 onApprove={() => applyReview(fieldFixture.field.id, { type: 'approve' })}
                 onCancel={() => {
                   setEditingFieldId(null)
@@ -603,7 +731,10 @@ function DemoWorkspace() {
                 }}
                 onSkip={() => skipField(fieldFixture)}
                 onUndo={() => undoField(fieldFixture)}
-                profile={activeSession.profile}
+                resolvedValue={getResolvedValue(fieldFixture)}
+                selectedKey={
+                  activeSession.selectedProfileKeys[fieldFixture.field.id]
+                }
               />
             </li>
           ))}
@@ -673,14 +804,15 @@ function DemoWorkspace() {
                       <span>
                         {decision.status === 'blocked'
                           ? decision.reason
-                          : fieldFixture.sourceFieldId !== undefined &&
-                              activeSession.profile.values[
-                                fieldFixture.sourceFieldId
-                              ] === undefined
-                            ? 'Missing from this sample profile; no value was invented.'
-                            : decision.status === 'skipped'
-                              ? 'Skipped by you; destination remains blank.'
-                              : 'Not approved yet; destination remains blank.'}
+                          : decision.status === 'skipped'
+                            ? 'Skipped by you; destination remains blank.'
+                            : getMatch(fieldFixture.field.id).state ===
+                                'missing-value'
+                              ? getMatch(fieldFixture.field.id).reason
+                              : getMatch(fieldFixture.field.id).state ===
+                                  'unmatched-label'
+                                ? getMatch(fieldFixture.field.id).reason
+                                : 'Not approved yet; destination remains blank.'}
                       </span>
                     </li>
                   )
