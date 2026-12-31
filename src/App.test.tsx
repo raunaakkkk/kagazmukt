@@ -30,7 +30,7 @@ it('opens the sample with the keyboard and selects a deterministic candidate bef
   ).toBeTruthy()
   expect(
     screen.getAllByText(/deterministic rule, not a probability/),
-  ).toHaveLength(6)
+  ).toHaveLength(7)
   expect(
     within(screen.getByRole('region', { name: 'Sample profile' })).getByText(
       'saanvi.iyer@example.org',
@@ -141,7 +141,7 @@ it('keeps missing, ambiguous, and prohibited fields blank in the review summary'
     within(screen.getByRole('region', { name: 'Form preview' })).getAllByText(
       'Blank until approved',
     ),
-  ).toHaveLength(5)
+  ).toHaveLength(6)
 
   const yearRow = screen.getByRole('article', { name: 'Year' })
   expect(
@@ -175,7 +175,7 @@ it('keeps missing, ambiguous, and prohibited fields blank in the review summary'
   const summary = screen.getByRole('region', { name: 'Review summary' })
   expect(within(summary).getByText('Approved items (1)')).toBeTruthy()
   expect(within(summary).getByText('Saanvi Iyer')).toBeTruthy()
-  expect(within(summary).getByText('Fields still blank (5)')).toBeTruthy()
+  expect(within(summary).getByText('Fields still blank (6)')).toBeTruthy()
   expect(within(summary).getByText('Phone number')).toBeTruthy()
   expect(
     within(summary).getByText(/profile value is missing/i),

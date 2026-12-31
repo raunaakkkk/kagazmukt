@@ -4,12 +4,14 @@ import {
   FieldDescriptorSchema,
   ProfileSchema,
   ModelFieldInputSchema,
+  MatchPolicySourceSchema,
   PROFILE_FIELD_LABELS,
   ProfileFieldIdSchema,
   type FieldDescriptor,
   type FieldSectionContext,
   type ModelFieldInput,
   type ProfileFieldId,
+  type MatchPolicySource,
 } from '../domain/schema'
 import { isCurrentAsyncResult } from './revision-policy'
 
@@ -82,6 +84,10 @@ const prohibitedLabelRules: ReadonlyArray<{
     pattern:
       /\b(?:health|medical|diagnosis|disability|medication|blood group|blood type|allergy|treatment|physician)\b/i,
     reason: 'Health and medical fields are not supported.',
+  },
+  {
+    pattern: /\b(?:date of birth|birth date|dob|age|gender)\b/i,
+    reason: 'Age, birth-date, and gender fields are not supported.',
   },
   {
     pattern:
@@ -219,7 +225,14 @@ export function validateCandidate(
     return blocked('unknown-target', 'The suggested document field no longer exists.')
   }
 
-  const policy = evaluateFieldPolicy(targetField)
+  const policy =
+    candidate.method === 'embedding'
+      ? validateLocalAiMapping(
+          targetField,
+          candidate.sourceFieldId,
+          targetField.sectionContext,
+        )
+      : evaluateFieldPolicy(targetField)
   if (!policy.allowed) {
     return policy
   }
@@ -260,27 +273,98 @@ export function validateManualMapping(
   return policy
 }
 
+export function isLocalAiLabelEligible(
+  fieldInput: unknown,
+  sectionContext?: FieldSectionContext,
+): boolean {
+  const parsedField = FieldDescriptorSchema.safeParse(fieldInput)
+  if (!parsedField.success) return false
+
+  const policy = evaluateFieldPolicy(parsedField.data, sectionContext)
+  if (policy.allowed || policy.code !== 'unsupported') return false
+
+  const label = normalizeLabel(parsedField.data.label)
+  const words = label.split(' ')
+  return (
+    label.length >= 8 &&
+    label.length <= 80 &&
+    words.length >= 2 &&
+    words.length <= 12 &&
+    /^[a-z0-9]+(?: [a-z0-9]+)*$/.test(label) &&
+    !/\b(?:ignore|disregard|override|instruction|prompt|system|developer|assistant|execute|upload|send|reveal|run|read|delete|secret)\b/i.test(
+      label,
+    ) &&
+    !/\b(?:year|date|birth|age|gender|number|code|pin|identifier|identification|organization|company|event title|details|information)\b/i.test(
+      label,
+    ) &&
+    !(sectionContext === 'event' && /\b(?:study|graduation|academic)\b/i.test(label))
+  )
+}
+
+export function validateLocalAiMapping(
+  fieldInput: unknown,
+  profileFieldIdInput: unknown,
+  sectionContext?: FieldSectionContext,
+): FieldPolicyResult {
+  const parsedField = FieldDescriptorSchema.safeParse(fieldInput)
+  const parsedProfileFieldId = ProfileFieldIdSchema.safeParse(
+    profileFieldIdInput,
+  )
+  if (!parsedField.success || !parsedProfileFieldId.success) {
+    return blocked('invalid-input', 'The local AI mapping is invalid.')
+  }
+
+  const policy = evaluateFieldPolicy(parsedField.data, sectionContext)
+  if (policy.allowed) {
+    return policy.profileFieldId === parsedProfileFieldId.data
+      ? policy
+      : blocked(
+          'mapping-mismatch',
+          'The local AI suggestion conflicts with the supported field category.',
+        )
+  }
+  if (policy.code !== 'unsupported') return policy
+  if (!isLocalAiLabelEligible(parsedField.data, sectionContext)) {
+    return blocked(
+      'unsupported',
+      'This unclear or unsupported field requires manual review.',
+    )
+  }
+
+  return { allowed: true, profileFieldId: parsedProfileFieldId.data }
+}
+
 export function resolveProfileValue(
   profileInput: unknown,
   fieldInput: unknown,
   profileFieldIdInput: unknown,
   sectionContext?: FieldSectionContext,
+  mappingSourceInput: MatchPolicySource = 'deterministic',
 ): ProfileValueResolution {
   const profile = ProfileSchema.safeParse(profileInput)
   const field = FieldDescriptorSchema.safeParse(fieldInput)
   const profileFieldId = ProfileFieldIdSchema.safeParse(profileFieldIdInput)
-  if (!profile.success || !field.success || !profileFieldId.success) {
+  const mappingSource = MatchPolicySourceSchema.safeParse(mappingSourceInput)
+  if (
+    !profile.success ||
+    !field.success ||
+    !profileFieldId.success ||
+    !mappingSource.success
+  ) {
     return {
       state: 'blocked-field',
       reason: 'The selected field or profile key is invalid.',
     }
   }
 
-  const mapping = validateManualMapping(
-    field.data,
-    profileFieldId.data,
-    sectionContext,
-  )
+  const mapping =
+    mappingSource.data === 'local-ai'
+      ? validateLocalAiMapping(
+          field.data,
+          profileFieldId.data,
+          sectionContext,
+        )
+      : validateManualMapping(field.data, profileFieldId.data, sectionContext)
   if (!mapping.allowed) {
     return { state: 'blocked-field', reason: mapping.reason }
   }

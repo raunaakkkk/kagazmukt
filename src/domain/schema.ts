@@ -156,6 +156,9 @@ export const ReviewStatusSchema = z.enum([
 ])
 export type ReviewStatus = z.infer<typeof ReviewStatusSchema>
 
+export const MatchPolicySourceSchema = z.enum(['deterministic', 'local-ai'])
+export type MatchPolicySource = z.infer<typeof MatchPolicySourceSchema>
+
 export const PolicyReasonSchema = z
   .string()
   .min(1)
@@ -172,6 +175,7 @@ export const ReviewDecisionSchema = z
     value: ProfileValueSchema.optional(),
     revisions: SessionRevisionsSchema,
     reason: PolicyReasonSchema.optional(),
+    mappingSource: MatchPolicySourceSchema.optional(),
   })
   .strict()
   .superRefine((decision, context) => {

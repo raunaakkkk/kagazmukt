@@ -48,6 +48,9 @@ model-cache/
 models/downloads/
 models/cache/
 .cache/models/
+public/models/Xenova/all-MiniLM-L6-v2/
+public/models/ort/
+public/models/kagazmukt-ai-ready.json
 
 # Logs and editor caches
 logs/

@@ -62,6 +62,14 @@ export const demoForms = {
         fieldType: 'email',
       },
       {
+        field: makeField(
+          'student-update-email',
+          'Preferred e-mail for updates',
+        ),
+        sectionContext: 'contact',
+        fieldType: 'single-line-text',
+      },
+      {
         field: makeField('student-institution', 'Institution'),
         sectionContext: 'education',
         fieldType: 'single-line-text',

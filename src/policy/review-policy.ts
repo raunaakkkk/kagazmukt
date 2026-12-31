@@ -5,10 +5,16 @@ import {
   ProfileValueSchema,
   ReviewDecisionSchema,
   StableIdSchema,
+  MatchPolicySourceSchema,
   type DocumentSession,
   type ReviewDecision,
+  type MatchPolicySource,
 } from '../domain/schema'
-import { evaluateFieldPolicy, validateManualMapping } from './field-policy'
+import {
+  evaluateFieldPolicy,
+  validateLocalAiMapping,
+  validateManualMapping,
+} from './field-policy'
 import { isCurrentReviewDecision } from './revision-policy'
 
 const ReviewActionSchema = z.discriminatedUnion('type', [
@@ -35,13 +41,20 @@ export function createReviewDecision(
   profileInput: unknown,
   profileFieldIdInput: unknown,
   actionInput: unknown,
+  mappingSourceInput: MatchPolicySource = 'deterministic',
 ): ReviewActionResult {
   const parsedSession = DocumentSessionSchema.safeParse(sessionInput)
   const parsedTargetFieldId = StableIdSchema.safeParse(targetFieldIdInput)
   const parsedProfile = ProfileSchema.safeParse(profileInput)
   const parsedAction = ReviewActionSchema.safeParse(actionInput)
+  const parsedMappingSource =
+    MatchPolicySourceSchema.safeParse(mappingSourceInput)
 
-  if (!parsedSession.success || !parsedTargetFieldId.success) {
+  if (
+    !parsedSession.success ||
+    !parsedTargetFieldId.success ||
+    !parsedMappingSource.success
+  ) {
     return { allowed: false, reason: 'The review request is invalid.' }
   }
 
@@ -81,10 +94,14 @@ export function createReviewDecision(
     }
   }
 
-  const mapping = validateManualMapping(
-    targetField,
-    profileFieldIdInput,
-  )
+  const mapping =
+    parsedMappingSource.data === 'local-ai'
+      ? validateLocalAiMapping(
+          targetField,
+          profileFieldIdInput,
+          targetField.sectionContext,
+        )
+      : validateManualMapping(targetField, profileFieldIdInput)
   if (!mapping.allowed) {
     return {
       allowed: false,
@@ -126,6 +143,7 @@ export function createReviewDecision(
     sourceFieldId: mapping.profileFieldId,
     value: parsedValue.data,
     revisions: session.revisions,
+    mappingSource: parsedMappingSource.data,
   })
 
   return { allowed: true, decision }
@@ -149,14 +167,22 @@ export function validateExportDecision(
     return { allowed: false, reason: 'The document field no longer exists.' }
   }
 
-  const policy = evaluateFieldPolicy(targetField)
+  const decision = session.decisions.find(
+    (item) => item.targetFieldId === targetField.id,
+  )
+  const policy =
+    decision?.mappingSource === 'local-ai' &&
+    decision.sourceFieldId !== undefined
+      ? validateLocalAiMapping(
+          targetField,
+          decision.sourceFieldId,
+          targetField.sectionContext,
+        )
+      : evaluateFieldPolicy(targetField)
   if (!policy.allowed) {
     return policy
   }
 
-  const decision = session.decisions.find(
-    (item) => item.targetFieldId === targetField.id,
-  )
   if (decision === undefined) {
     return {
       allowed: false,

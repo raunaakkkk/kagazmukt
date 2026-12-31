@@ -1,14 +1,23 @@
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import {
   DocumentSessionSchema,
   MAX_PROFILE_VALUE_LENGTH,
   ReviewDecisionSchema,
+  PROFILE_FIELD_IDS,
   PROFILE_FIELD_LABELS,
   type ReviewDecision,
 } from '../domain/schema'
 import { createReviewDecision } from '../policy/review-policy'
-import { resolveProfileValue } from '../policy/field-policy'
-import type { FieldMatchCandidate } from '../matching/field-matcher'
+import {
+  resolveProfileValue,
+} from '../policy/field-policy'
+import {
+  createMatchFieldMetadata,
+  isLocalAiEligibleField,
+  type FieldMatchCandidate,
+} from '../matching/field-matcher'
+import { getLocalAiCandidate } from '../matching/local-embedding'
+import { useLocalEmbedding } from '../matching/useLocalEmbedding'
 import {
   demoForms,
   demoFormOrder,
@@ -227,10 +236,9 @@ function ReviewRow({
       </p>
       <p className="mapping-label">
         {getMatchStateLabel(match)} ·{' '}
-        {match.source === 'none' || match.source === 'field-policy'
-          ? 'no matching rule'
-          : match.source.replaceAll('-', ' ')}
-        {' · deterministic rule, not a probability'}
+        {match.source === 'local-ai'
+          ? 'Suggested by local AI · still needs your review'
+          : `${match.source === 'none' || match.source === 'field-policy' ? 'no matching rule' : match.source.replaceAll('-', ' ')} · deterministic rule, not a probability`}
       </p>
       {(match.state === 'possible-match' ||
         match.state === 'missing-value') &&
@@ -334,9 +342,40 @@ function DemoWorkspace() {
   const [editDraft, setEditDraft] = useState('')
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [announcement, setAnnouncement] = useState('')
+  const [aiCandidatesByForm, setAiCandidatesByForm] = useState<
+    Record<DemoFormId, readonly FieldMatchCandidate[]>
+  >({
+    'student-workshop': [],
+    'event-registration': [],
+  })
+  const localAi = useLocalEmbedding()
 
   const activeForm = demoForms[activeFormId]
   const activeSession = sessions[activeFormId]
+  const activeFieldMetadata = useMemo(
+    () =>
+      activeForm.fields.map(({ field, sectionContext, fieldType }) =>
+        createMatchFieldMetadata({
+          id: field.id,
+          label: field.label,
+          sectionContext,
+          fieldType,
+          isVisible: !field.isHidden,
+          isPrefilled: field.isPrefilled,
+          isReadOnly: field.isReadOnly,
+        }),
+      ),
+    [activeForm],
+  )
+  const eligibleAiFieldCount = activeFieldMetadata.filter((field) => {
+    const ruleCandidate = activeSession.matches.find(
+      (candidate) => candidate.targetFieldId === field.id,
+    )
+    return (
+      ruleCandidate !== undefined &&
+      isLocalAiEligibleField(field, ruleCandidate)
+    )
+  }).length
   const decisions = activeSession.document.decisions
   const approvedDecisions = decisions.filter(isApproved)
   const unapprovedFields = activeForm.fields.filter(
@@ -369,6 +408,10 @@ function DemoWorkspace() {
   }
 
   function getMatch(targetFieldId: string): FieldMatchCandidate {
+    const aiCandidate = aiCandidatesByForm[activeFormId].find(
+      (candidate) => candidate.targetFieldId === targetFieldId,
+    )
+    if (aiCandidate !== undefined) return aiCandidate
     const match = activeSession.matches.find(
       (candidate) => candidate.targetFieldId === targetFieldId,
     )
@@ -383,10 +426,16 @@ function DemoWorkspace() {
       activeSession.selectedProfileKeys[fieldFixture.field.id]
     if (selectedKey === undefined) return undefined
 
+    const mappingSource =
+      getMatch(fieldFixture.field.id).source === 'local-ai'
+        ? 'local-ai'
+        : 'deterministic'
     const resolution = resolveProfileValue(
       activeSession.profile,
       fieldFixture.field,
       selectedKey,
+      fieldFixture.sectionContext,
+      mappingSource,
     )
     return resolution.state === 'available' ? resolution.value : undefined
   }
@@ -403,10 +452,14 @@ function DemoWorkspace() {
       return
     }
 
+    const mappingSource =
+      match.source === 'local-ai' ? 'local-ai' : 'deterministic'
     const resolution = resolveProfileValue(
       activeSession.profile,
       fieldFixture.field,
       match.candidateKey,
+      fieldFixture.sectionContext,
+      mappingSource,
     )
     if (resolution.state === 'blocked-field') {
       updateDecision(
@@ -425,6 +478,7 @@ function DemoWorkspace() {
       sourceFieldId: match.candidateKey,
       revisions: activeSession.document.revisions,
       reason,
+      mappingSource,
     })
     updateActiveSession((session) => ({
       ...replaceDecision(session, targetFieldId, decision),
@@ -456,10 +510,14 @@ function DemoWorkspace() {
       return
     }
 
+    const mappingSource =
+      match.source === 'local-ai' ? 'local-ai' : 'deterministic'
     const resolution = resolveProfileValue(
       activeSession.profile,
       fieldFixture.field,
       selectedKey,
+      fieldFixture.sectionContext,
+      mappingSource,
     )
     if (resolution.state === 'blocked-field') {
       updateDecision(
@@ -493,6 +551,7 @@ function DemoWorkspace() {
       activeSession.profile,
       selectedKey,
       action,
+      mappingSource,
     )
     if (result.decision !== undefined) {
       updateDecision(targetFieldId, result.decision)
@@ -555,7 +614,12 @@ function DemoWorkspace() {
   }
 
   function resetExamples() {
+    localAi.reset()
     setSessions(createDemoSessions())
+    setAiCandidatesByForm({
+      'student-workshop': [],
+      'event-registration': [],
+    })
     setEditingFieldId(null)
     setEditDraft('')
     setSummaryOpen(false)
@@ -563,10 +627,41 @@ function DemoWorkspace() {
   }
 
   function selectExample(formId: DemoFormId) {
+    localAi.reset()
     setActiveFormId(formId)
     setEditingFieldId(null)
     setSummaryOpen(false)
     setAnnouncement(`${demoForms[formId].title} selected. Its sample session is separate.`)
+  }
+
+  async function runLocalAi() {
+    const embeddings = await localAi.run(
+      activeFieldMetadata,
+      activeSession.matches,
+    )
+    if (embeddings === null) return
+
+    const availableKeyNames = PROFILE_FIELD_IDS.filter(
+      (fieldId) => activeSession.profile.values[fieldId] !== undefined,
+    )
+    const candidates = activeFieldMetadata.flatMap((field) => {
+      const candidate = getLocalAiCandidate({
+        fields: activeFieldMetadata,
+        ruleCandidates: activeSession.matches,
+        availableKeyNames,
+        embeddings,
+      }, field.id)
+      return candidate === undefined ? [] : [candidate]
+    })
+    setAiCandidatesByForm((current) => ({
+      ...current,
+      [activeFormId]: candidates,
+    }))
+    setAnnouncement(
+      candidates.length > 0
+        ? `On-device AI suggested ${candidates.length} candidate${candidates.length === 1 ? '' : 's'}. Review every label and value; nothing was approved.`
+        : 'No confident local AI suggestions were found. Continue with rules-only review.',
+    )
   }
 
   return (
@@ -630,6 +725,50 @@ function DemoWorkspace() {
       <p aria-atomic="true" aria-live="polite" className="demo-announcement" role="status">
         {announcement}
       </p>
+
+      {eligibleAiFieldCount > 0 && (
+        <div className="local-ai-controls">
+          <div>
+            <p className="local-ai-note" id="sample-ai-note">
+              Optional CPU matching for safe, unresolved English labels. The
+              first use loads about 39 MB (37 MiB) of same-origin model and
+              runtime files. Only normalized labels and fixed key descriptions
+              enter
+              the worker; profile values and the sample profile stay out of AI.
+            </p>
+            {localAi.state.message && (
+              <p aria-live="polite" className="local-ai-status" role="status">
+                {localAi.state.message}
+              </p>
+            )}
+          </div>
+          <div className="local-ai-actions">
+            <button
+              aria-describedby="sample-ai-note"
+              className="action-button"
+              disabled={
+                localAi.state.phase === 'loading' ||
+                localAi.state.phase === 'unavailable'
+              }
+              onClick={() => void runLocalAi()}
+              type="button"
+            >
+              {localAi.state.phase === 'error'
+                ? 'Retry on-device AI'
+                : 'Use on-device AI'}
+            </button>
+            {localAi.state.phase === 'loading' && (
+              <button
+                className="action-button"
+                onClick={localAi.cancel}
+                type="button"
+              >
+                Cancel AI matching
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="demo-overview">
         <section aria-labelledby="source-facts-title" className="source-facts">

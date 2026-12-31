@@ -124,6 +124,45 @@ describe('review and export policy', () => {
     }
   })
 
+  it('requires explicit review for a safe local-AI mapping and rechecks it on export', () => {
+    const field = {
+      ...makeFieldDescriptor('target-update-email', 'Preferred e-mail for updates'),
+      sectionContext: 'contact' as const,
+    }
+    const profile = makeProfile({ email: 'synthetic@example.org' })
+    const session = makeSession([field])
+    const result = createReviewDecision(
+      session,
+      field.id,
+      profile,
+      'email',
+      { type: 'approve' },
+      'local-ai',
+    )
+
+    expect(result.allowed).toBe(true)
+    if (result.allowed) {
+      expect(result.decision.mappingSource).toBe('local-ai')
+      expect(
+        validateExportDecision(
+          makeSession([field], [], [result.decision]),
+          field.id,
+        ),
+      ).toEqual({ allowed: true, value: 'synthetic@example.org' })
+    }
+
+    expect(
+      createReviewDecision(
+        session,
+        field.id,
+        profile,
+        'email',
+        { type: 'automatic-match' },
+        'local-ai',
+      ).allowed,
+    ).toBe(false)
+  })
+
   it('does not approve without a recognized explicit review action', () => {
     const field = makeFieldDescriptor('target-name', 'Full name')
     const result = createReviewDecision(

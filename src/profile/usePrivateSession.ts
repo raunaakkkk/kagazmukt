@@ -83,8 +83,8 @@ export function usePrivateSession(): PrivateSession {
   }, [])
 
   useEffect(() => {
-    let warningTimer: ReturnType<typeof setTimeout>
-    let expirationTimer: ReturnType<typeof setTimeout>
+    let warningTimer: number
+    let expirationTimer: number
 
     const clearTimers = () => {
       window.clearTimeout(warningTimer)

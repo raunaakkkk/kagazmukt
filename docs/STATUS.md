@@ -486,6 +486,71 @@
 
 - Step 10 — Add a real on-device embedding model only for uncertain English labels; preserve the value-free matching boundary.
 
+## Step 10 — Run real AI on the device
+
+- [x] Add an explicit opt-in CPU/WASM sentence-embedding path for eligible unresolved English labels; deterministic rules still run first.
+- [x] Pin Transformers.js, ONNX Runtime, the Apache-2.0 MiniLM model revision, approved asset paths, sizes, sources, and SHA-256 digests.
+- [x] Add a reproducible asset preparation command with bounded downloads, HTTPS-only approved redirects, package-version checks, digest verification, and a final ready marker.
+- [x] Run inference in a dedicated worker with local-only loading, fixed key descriptions, mean pooling, normalized vectors, explicit local WASM paths, cancellation, timeout, retry, and rules-only fallback.
+- [x] Keep profile values, PDF bytes, nearby PDF context, and arbitrary free-form content out of the embedding request; reapply hard policy before suggesting a key and during review/value resolution.
+- [x] Require explicit user key selection and review. AI never approves or fills a value.
+- [x] Tune thresholds using the separate synthetic development fixtures; evaluate a distinct held-out AI challenge set and the unchanged Step 09 held-out matcher set separately.
+- [x] Verify actual browser inference against the production build and observe every request, including worker/model/WASM requests.
+- [x] Add policy, request-shape, protected-fixture, cancellation, malformed-worker-result, retry, and review/export regression tests.
+
+### Files
+
+- Added: `models/embedding-assets.json`, `scripts/prepare-local-model.mjs`, `src/matching/local-embedding.ts`, `src/matching/local-embedding.worker.ts`, `src/matching/local-embedding.evaluation.ts`, `src/matching/local-embedding.test.ts`, and `src/matching/useLocalEmbedding.test.ts`.
+- Updated: `.gitignore`, `eslint.config.js`, `package.json`, `package-lock.json`, `tsconfig.app.json`, `vite.config.ts`, `src/domain/schema.ts`, `src/matching/field-matcher.ts`, `src/matching/field-matcher.evaluation.ts`, `src/matching/field-matcher.test.ts`, `src/matching/useLocalEmbedding.ts`, `src/policy/field-policy.ts`, `src/policy/field-policy.test.ts`, `src/policy/review-policy.ts`, `src/policy/review-policy.test.ts`, `src/demo/demo-data.ts`, `src/demo/DemoWorkspace.tsx`, `src/pdf/PdfWorkspace.tsx`, `src/profile/usePrivateSession.ts`, `src/index.css`, `src/App.test.tsx`, `docs/SECURITY.md`, and this status file.
+- Generated local-only assets: ignored `public/models/` model, tokenizer, WASM runtime files, and ready marker. No model binaries or temporary downloaded source files are tracked.
+
+### Choices
+
+- Added exact `@huggingface/transformers@4.4.0` (Apache-2.0) for in-browser feature-extraction pipelines and `onnxruntime-web@1.31.1` (MIT, locked transitively) for CPU/WASM inference.
+- Pinned `Xenova/all-MiniLM-L6-v2` revision `751bff37182d3f1213fa05d7196b954e230abad9` (Apache-2.0). The approved model, tokenizer, and WASM assets total about 39 MB (37 MiB). No remote model code is executed.
+- Configured the documented ONNX Runtime `onnxruntime-web-use-extern-wasm` export condition so the build does not emit an unnecessary unapproved 28.7 MB WASM variant. The worker loads only the digest-verified local runtime files from the manifest.
+- Similarity thresholds are `0.49` minimum and `0.08` top-two margin, selected from the 10 tuning examples: they admit four expected matches with no incorrect tuning suggestions; five remaining eligible cases abstain and one organization label is ineligible. A similarity score is not a probability.
+- The original 36-case Step 09 held-out set remains separately labeled; its “Date of birth” expected state was updated from unmatched to blocked to match the Step 10 hard policy. One baseline held-out label, “Attendee email address” (`h-11`), conflicts with a separate embedding evaluation label for the same text; the duplicate AI fixture was removed rather than counting it as correct. The original held-out result is reported against its existing expected label.
+- npm install reported no known vulnerabilities. Install scripts for optional `onnxruntime-node` and `protobufjs` were withheld by npm's install-script policy and were not approved or run; the browser path uses the web runtime.
+
+### Checks and evaluation
+
+- `npm.cmd run model:prepare` — `PASS`: all 8 approved model/tokenizer/runtime files matched their exact expected byte sizes and SHA-256 digests; the ready marker was written last.
+- `npm.cmd run verify` — `PASS`: ESLint, strict TypeScript, 15 Vitest files / 121 tests, and production build. The build completes with a non-failing advisory for JavaScript chunks above 500 kB; no extra 28.7 MB WASM variant is emitted.
+- AI tuning set (10 cases, model inference with mean pooling and normalized q8 vectors): 4 correct suggestions, 0 wrong, 5 abstentions, 1 ineligible; precision 100% (4/4 suggestions), coverage 4/9 eligible cases. The full 36-case rules tuning set is unchanged: 20 correct matches plus 1 correctly classified missing value, 0 wrong, 6 abstentions, 9 blocked, 0 protected suggestions.
+- Separate held-out AI challenge set (3 cases): rules-only 0 suggestions and 3 abstentions; rules plus AI 1 correct additional suggestion, 0 wrong, 2 abstentions; precision 100% (1/1 suggestions), coverage 1/3. The correct additional held-out case is “Which course are you taking” → programme.
+- Original 36-case Step 09 held-out set: rules-only 14 correct, 0 wrong, 2 abstentions, 20 blocked. With AI enabled: 14 correct, 1 wrong suggestion, 1 abstention, 20 blocked; precision 93.3% (14/15 suggestions), coverage 93.8% (15/16 non-blocked fields). The false suggestion is `h-11` (“Attendee email address”) → email, which disagrees with that fixture's expected unmatched state. It was not counted as a correct additional match. The model's error and the distinct AI challenge-set result are reported separately.
+- Protected fixtures: 29 protected cases are blocked before worker inference; 0 protected suggestions. Hard policy still runs after scoring and during user key selection/review.
+- Browser verification — `PASS`: actual q8 model inference ran from the production preview at `http://127.0.0.1:4173/`. The sample completed and the local model reported ready; this particular sample's uncertain phrase received no confident suggestion and correctly remained rules-only. Observed requests were limited to `127.0.0.1:4173` worker and manifest-approved model/tokenizer/WASM files plus a same-origin `blob:` worker. No third-party host or failed request was observed.
+- Cancellation, malformed worker result, retry, strict value-free worker request, protected-field prefilter, explicit local-AI review, and export policy are covered by automated tests; no profile values or PDF bytes are present in AI requests.
+
+### Manual verification
+
+```powershell
+Set-Location 'D:\KagazMukt'
+npm.cmd run model:prepare
+npm.cmd run verify
+npm.cmd run dev -- --host 127.0.0.1 --port 5173
+```
+
+1. Open `http://127.0.0.1:5173/`; confirm model files do not load until **Use on-device AI** is explicitly selected.
+2. Select **Use on-device AI** and confirm the loading progress, approximate 39 MB (37 MiB) notice, and final status; cancel during loading to verify rules-only review remains available.
+3. Use a safe unresolved English label and confirm any result is labeled **Suggested by local AI**, requires selecting a key and explicit review, and never approves automatically.
+4. Open browser developer tools' Network panel before opting in; confirm worker, model, tokenizer, and WASM requests use only the app's origin. No request should target a third-party host.
+5. In PDF mode, confirm profile values, PDF content, and nearby printed context are not sent to the embedding worker; protected and ambiguous fields remain blank.
+
+### Blockers and limitations
+
+- No implementation or verification blocker. Model inference and request-origin inspection were completed in the browser against the production build.
+- One ordinary held-out fixture produces a wrong email suggestion, documented above. Every suggestion remains a candidate only; the user must inspect and approve values. The test corpus is synthetic and small, so this is not an accuracy guarantee.
+- The separate AI challenge set yields one additional correct held-out match; it is not merged into the original 36-case matcher benchmark. Its 3 examples are too small to establish general accuracy.
+- Browser caches, memory reclamation, CPU/RAM use, and secure deletion remain controlled by the browser/operating system. The model can produce misleading candidate keys; it cannot approve values or override the policy.
+- The embedding runtime adds a non-failing large JavaScript chunk advisory. No separate mobile-device or broad browser-matrix test was run.
+
+### Next
+
+- Step 11 — Review and approve every selected value before export.
+
 ## Checklist
 
 - [x] 00 preflight
@@ -498,7 +563,7 @@
 - [x] 07 PDF intake
 - [x] 08 fields
 - [x] 09 matching
-- [ ] 10 on-device AI
+- [x] 10 on-device AI
 - [ ] 11 review
 - [ ] 12 export
 - [ ] 13 source import

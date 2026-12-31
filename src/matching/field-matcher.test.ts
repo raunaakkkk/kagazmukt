@@ -332,11 +332,11 @@ describe('deterministic field matcher', () => {
     expect(heldOutReport).toEqual({
       correctMatches: 14,
       wrongSuggestions: 0,
-      abstentions: 3,
-      blockedFields: 19,
+      abstentions: 2,
+      blockedFields: 20,
       blockedSuggestions: 0,
       correctMissingValueMatches: 0,
-      protectedFixtureCount: 19,
+      protectedFixtureCount: 20,
     })
   })
 })

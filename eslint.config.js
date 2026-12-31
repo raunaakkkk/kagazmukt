@@ -11,12 +11,13 @@ export default tseslint.config(
       'test-results/**',
       'playwright-report/**',
       '.github/modernize/.runtime/**',
+      'public/models/**',
     ],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['**/*.{js,ts,tsx}'],
+    files: ['**/*.{js,mjs,ts,tsx}'],
     languageOptions: {
       globals: globals.node,
     },

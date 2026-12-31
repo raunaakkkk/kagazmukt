@@ -9,7 +9,10 @@ import {
   type FieldSectionContext,
   type ProfileFieldId,
 } from '../domain/schema'
-import { evaluateFieldPolicy } from '../policy/field-policy'
+import {
+  evaluateFieldPolicy,
+  isLocalAiLabelEligible,
+} from '../policy/field-policy'
 
 export const MatchTargetTypeSchema = z.enum([
   'single-line-text',
@@ -102,6 +105,7 @@ export const FieldMatchCandidateSchema = z
       'conservative-alias',
       'section-context',
       'field-policy',
+      'local-ai',
       'none',
     ]),
     reason: z.string().min(1).max(160),
@@ -184,6 +188,28 @@ export function matchFormFields(input: unknown): FieldMatchCandidate[] {
     )
     return FieldMatchCandidateSchema.parse(candidate)
   })
+}
+
+export function isLocalAiEligibleField(
+  field: MatchFieldMetadata,
+  ruleCandidate: FieldMatchCandidate,
+): boolean {
+  return (
+    ruleCandidate.targetFieldId === field.id &&
+    ruleCandidate.state === 'unmatched-label' &&
+    field.fieldType !== 'unsupported' &&
+    isLocalAiLabelEligible(
+      {
+        id: field.id,
+        label: field.normalizedLabel,
+        sectionContext: field.sectionContext,
+        isHidden: !field.isVisible,
+        isPrefilled: field.isPrefilled,
+        isReadOnly: field.isReadOnly,
+      },
+      field.sectionContext,
+    )
+  )
 }
 
 function matchField(

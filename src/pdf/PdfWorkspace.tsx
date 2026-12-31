@@ -22,8 +22,11 @@ import {
 import {
   createMatchFieldMetadata,
   matchFormFields,
+  isLocalAiEligibleField,
   type FieldMatchCandidate,
 } from '../matching/field-matcher'
+import { getLocalAiCandidate } from '../matching/local-embedding'
+import { useLocalEmbedding } from '../matching/useLocalEmbedding'
 import {
   ManualTextPlacementSchema,
   mergePdfTargetFields,
@@ -172,6 +175,10 @@ export default function PdfWorkspace({
   const [isDragging, setIsDragging] = useState(false)
   const [renderRevision, setRenderRevision] = useState(0)
   const [targetFields, setTargetFields] = useState<PdfTargetField[]>([])
+  const [localAiCandidates, setLocalAiCandidates] = useState<
+    readonly FieldMatchCandidate[]
+  >([])
+  const localAi = useLocalEmbedding()
   const [selectedMatchKeys, setSelectedMatchKeys] = useState<
     Readonly<Partial<Record<string, ProfileFieldId>>>
   >({})
@@ -257,8 +264,21 @@ export default function PdfWorkspace({
     availableKeyNames: profileKeyNames,
     admissibleFieldTypes: ['single-line-text'],
   })
+  const eligibleAiFieldCount = pdfFieldDescriptors.filter(({ metadata }) => {
+    const ruleCandidate = pdfMatches.find(
+      (candidate) => candidate.targetFieldId === metadata.id,
+    )
+    return (
+      ruleCandidate !== undefined &&
+      isLocalAiEligibleField(metadata, ruleCandidate)
+    )
+  }).length
 
   function getPdfMatch(targetFieldId: string): FieldMatchCandidate {
+    const aiCandidate = localAiCandidates.find(
+      (candidate) => candidate.targetFieldId === targetFieldId,
+    )
+    if (aiCandidate !== undefined) return aiCandidate
     const match = pdfMatches.find(
       (candidate) => candidate.targetFieldId === targetFieldId,
     )
@@ -283,6 +303,10 @@ export default function PdfWorkspace({
       profile,
       target.descriptor,
       selectedKey,
+      target.metadata.sectionContext,
+      getPdfMatch(targetFieldId).source === 'local-ai'
+        ? 'local-ai'
+        : 'deterministic',
     )
     return resolution.state === 'available' ? resolution.value : undefined
   }
@@ -302,12 +326,33 @@ export default function PdfWorkspace({
     }))
   }
 
+  async function runLocalAi() {
+    const embeddings = await localAi.run(
+      pdfFieldDescriptors.map(({ metadata }) => metadata),
+      pdfMatches,
+    )
+    if (embeddings === null) return
+
+    const candidates = pdfFieldDescriptors.flatMap(({ metadata }) => {
+      const candidate = getLocalAiCandidate({
+        fields: pdfFieldDescriptors.map((item) => item.metadata),
+        ruleCandidates: pdfMatches,
+        availableKeyNames: profileKeyNames,
+        embeddings,
+      }, metadata.id)
+      return candidate === undefined ? [] : [candidate]
+    })
+    setLocalAiCandidates(candidates)
+  }
+
   useEffect(() => {
     if (profileRevisionRef.current !== profile.revision) {
       profileRevisionRef.current = profile.revision
       setSelectedMatchKeys({})
+      setLocalAiCandidates([])
+      localAi.reset()
     }
-  }, [profile.revision])
+  }, [localAi.reset, profile.revision])
 
   useEffect(() => {
     const source = canvasRef.current
@@ -418,6 +463,7 @@ export default function PdfWorkspace({
   }
 
   async function removeDocument() {
+    localAi.reset()
     cancelIntake()
     cancelRender()
     const current = documentRef.current
@@ -429,6 +475,7 @@ export default function PdfWorkspace({
     setPreviewErrorMessage('')
     setPageView(null)
     setTargetFields([])
+    setLocalAiCandidates([])
     setSelectedMatchKeys({})
     setManualPlacements([])
     setSelectedPlacementId('')
@@ -444,6 +491,7 @@ export default function PdfWorkspace({
   }
 
   function resetForSession() {
+    localAi.reset()
     generationRef.current += 1
     const operation = operationRef.current
     operation?.cancel()
@@ -457,6 +505,7 @@ export default function PdfWorkspace({
     setZoom(1)
     setPageView(null)
     setTargetFields([])
+    setLocalAiCandidates([])
     setSelectedMatchKeys({})
     setManualPlacements([])
     setSelectedPlacementId('')
@@ -479,6 +528,7 @@ export default function PdfWorkspace({
 
   function startIntake(file: File | undefined) {
     if (file === undefined || operationRef.current !== null) return
+    localAi.reset()
     setErrorMessage('')
     setProgress({ phase: 'reading', percent: 0 })
     setIsProcessing(true)
@@ -534,6 +584,7 @@ export default function PdfWorkspace({
         documentRef.current = nextDocument
         setDocument(nextDocument)
         setTargetFields(detectedFields)
+        setLocalAiCandidates([])
         setSelectedMatchKeys({})
         setManualPlacements([])
         setPageView(null)
@@ -582,7 +633,7 @@ export default function PdfWorkspace({
     if (resetRevisionRef.current === sessionResetRevision) return
     resetRevisionRef.current = sessionResetRevision
     resetForSession()
-  }, [sessionResetRevision])
+  }, [localAi.reset, sessionResetRevision])
 
   useEffect(() => {
     if (!isVisible) return
@@ -1309,6 +1360,53 @@ export default function PdfWorkspace({
               Scanned pages can be used as visual templates; KagazMukt cannot verify
               their printed labels or detect blank lines.
             </p>
+            {eligibleAiFieldCount > 0 && (
+              <div className="local-ai-controls">
+                <div>
+                  <p className="local-ai-note" id="pdf-ai-note">
+                    Optional CPU matching for safe, unresolved English labels.
+                    The first use loads about 39 MB (37 MiB) of same-origin
+                    model and runtime files. Only normalized field labels and fixed key
+                    descriptions enter the worker; profile values, PDF bytes,
+                    and nearby text stay out of AI.
+                  </p>
+                  {localAi.state.message && (
+                    <p
+                      aria-live="polite"
+                      className="local-ai-status"
+                      role="status"
+                    >
+                      {localAi.state.message}
+                    </p>
+                  )}
+                </div>
+                <div className="local-ai-actions">
+                  <button
+                    aria-describedby="pdf-ai-note"
+                    className="pdf-secondary-button"
+                    disabled={
+                      localAi.state.phase === 'loading' ||
+                      localAi.state.phase === 'unavailable'
+                    }
+                    onClick={() => void runLocalAi()}
+                    type="button"
+                  >
+                    {localAi.state.phase === 'error'
+                      ? 'Retry on-device AI'
+                      : 'Use on-device AI'}
+                  </button>
+                  {localAi.state.phase === 'loading' && (
+                    <button
+                      className="pdf-secondary-button"
+                      onClick={localAi.cancel}
+                      type="button"
+                    >
+                      Cancel AI matching
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             {targetFields.length === 0 ? (
               <p className="pdf-no-fields">
                 No fillable text widgets were found. You can still add a text area
@@ -1386,7 +1484,9 @@ export default function PdfWorkspace({
                           </strong>
                           {' · '}
                           {match.source.replaceAll('-', ' ')}
-                          {' · deterministic rule, not a probability'}
+                          {match.source === 'local-ai'
+                            ? ' · a suggestion only; not approval'
+                            : ' · deterministic rule, not a probability'}
                         </p>
                         <p>{match.reason}</p>
                         {(match.state === 'possible-match' ||

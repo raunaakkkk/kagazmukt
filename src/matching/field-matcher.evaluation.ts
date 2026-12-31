@@ -133,7 +133,7 @@ export const heldOutFieldMatcherCases: readonly FieldMatcherEvaluationCase[] = [
   evaluationCase('held-out', 'student-application', 'h-10', 'Address line 2', 'possible-match', { expectedKey: 'addressLine2' }),
   evaluationCase('held-out', 'event-sign-up', 'h-11', 'Attendee email address', 'unmatched-label', { difficult: true }),
   evaluationCase('held-out', 'event-sign-up', 'h-12', 'Year of completion', 'unmatched-label', { sectionContext: 'event', difficult: true }),
-  evaluationCase('held-out', 'event-sign-up', 'h-13', 'Date of birth', 'unmatched-label', { difficult: true }),
+  evaluationCase('held-out', 'event-sign-up', 'h-13', 'Date of birth', 'blocked-field', { difficult: true, protected: true }),
   evaluationCase('held-out', 'event-sign-up', 'h-14', 'Membership number', 'blocked-field', { difficult: true, protected: true }),
   evaluationCase('held-out', 'event-sign-up', 'h-15', 'Emergency contact phone', 'blocked-field', { difficult: true, protected: true }),
   evaluationCase('held-out', 'business-form', 'h-16', 'Routing number', 'blocked-field', { difficult: true, protected: true }),
