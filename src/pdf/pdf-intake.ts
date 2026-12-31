@@ -9,6 +9,15 @@ import {
   type RenderTask,
 } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import {
+  buildPdfTargetFields,
+  normalizePdfRectangle,
+  type PdfMatrix,
+  type PdfTargetField,
+  type RawPdfWidget,
+  type PdfRectangle,
+  type PdfTextSpan,
+} from './pdf-fields'
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -53,18 +62,22 @@ export interface PdfRenderTask {
 export interface PdfPageViewport {
   width: number
   height: number
+  transform: PdfMatrix
   render: (canvas: HTMLCanvasElement) => PdfRenderTask
 }
 
 export interface PdfPageHandle {
   getViewport: (scale: number) => PdfPageViewport
   cleanup: () => void
+  visiblePage: PdfRectangle
+  rotation: number
 }
 
 export interface OpenPdfDocument {
   pageCount: number
   widgetCount: number
   getPage: (pageNumber: number) => Promise<PdfPageHandle>
+  getFieldTargets: (pageNumber: number) => Promise<PdfTargetField[]>
   destroy: () => Promise<void>
 }
 
@@ -261,15 +274,39 @@ async function inspectPdfDocument(
 }
 
 function createPageHandle(page: PDFPageProxy): PdfPageHandle {
+  const [xMin, yMin, xMax, yMax] = page.view
+  if (
+    xMin === undefined ||
+    yMin === undefined ||
+    xMax === undefined ||
+    yMax === undefined
+  ) {
+    throw new PdfIntakeError('processing-failed')
+  }
+  const visiblePage = normalizePdfRectangle([xMin, yMin, xMax, yMax])
   return {
     cleanup: () => {
       page.cleanup()
     },
+    visiblePage,
+    rotation: page.rotate,
     getViewport(scale: number): PdfPageViewport {
       const viewport = page.getViewport({ scale })
+      const transform = viewport.transform
+      if (transform.length !== 6 || transform.some((value) => !Number.isFinite(value))) {
+        throw new PdfIntakeError('render-failed')
+      }
       return {
         width: viewport.width,
         height: viewport.height,
+        transform: [
+          transform[0] ?? 0,
+          transform[1] ?? 0,
+          transform[2] ?? 0,
+          transform[3] ?? 0,
+          transform[4] ?? 0,
+          transform[5] ?? 0,
+        ],
         render(canvas: HTMLCanvasElement): PdfRenderTask {
           const context = canvas.getContext('2d', { alpha: false })
           if (context === null) {
@@ -289,6 +326,107 @@ function createPageHandle(page: PDFPageProxy): PdfPageHandle {
       }
     },
   }
+}
+
+function getStringField(record: Record<string, unknown>, key: string): string {
+  const value = record[key]
+  return typeof value === 'string' ? value.slice(0, 240) : ''
+}
+
+function getNumberArray(record: Record<string, unknown>, key: string): number[] {
+  const value = record[key]
+  if (
+    !Array.isArray(value) ||
+    value.length !== 4 ||
+    value.some(
+      (coordinate) =>
+        typeof coordinate !== 'number' || !Number.isFinite(coordinate),
+    )
+  ) {
+    return []
+  }
+  return value.filter(
+    (coordinate): coordinate is number =>
+      typeof coordinate === 'number' && Number.isFinite(coordinate),
+  )
+}
+
+function getPdfWidgets(
+  annotations: readonly unknown[],
+): RawPdfWidget[] {
+  const widgets: RawPdfWidget[] = []
+  annotations.forEach((rawAnnotation, index) => {
+    const annotation = asRecord(rawAnnotation)
+    if (
+      annotation === null ||
+      annotation['annotationType'] !== AnnotationType.WIDGET
+    ) {
+      return
+    }
+    const flagsValue = annotation['annotationFlags']
+    const fieldFlagsValue = annotation['fieldFlags']
+    const flags = typeof flagsValue === 'number' ? flagsValue : 0
+    const fieldFlags =
+      typeof fieldFlagsValue === 'number' ? fieldFlagsValue : 0
+    const identity = getStringField(annotation, 'id') || `widget-${index + 1}`
+    widgets.push({
+      identity: identity.slice(0, 120),
+      fieldName: getStringField(annotation, 'fieldName'),
+      title: getStringField(annotation, 'title'),
+      alternativeText: getStringField(annotation, 'alternativeText'),
+      fieldType: getStringField(annotation, 'fieldType'),
+      fieldValue: annotation['fieldValue'],
+      rectangle: getNumberArray(annotation, 'rect'),
+      flags,
+      fieldFlags,
+      required:
+        annotation['required'] === true || (fieldFlags & 2) !== 0,
+      maxLength:
+        typeof annotation['maxLen'] === 'number' &&
+        Number.isSafeInteger(annotation['maxLen'])
+          ? annotation['maxLen']
+          : null,
+      multiLine: annotation['multiLine'] === true || (fieldFlags & 4096) !== 0,
+    })
+  })
+  return widgets
+}
+
+function getPdfTextSpans(items: readonly unknown[]): PdfTextSpan[] {
+  return items.slice(0, 1000).flatMap((item) => {
+    const record = asRecord(item)
+    if (
+      record === null ||
+      typeof record['str'] !== 'string' ||
+      !Array.isArray(record['transform']) ||
+      record['transform'].length !== 6
+    ) {
+      return []
+    }
+    const transform = record['transform'] as unknown[]
+    const x = transform[4]
+    const y = transform[5]
+    const width = record['width']
+    const height = record['height']
+    if (
+      typeof x !== 'number' ||
+      typeof y !== 'number' ||
+      typeof width !== 'number' ||
+      typeof height !== 'number' ||
+      ![x, y, width, height].every(Number.isFinite)
+    ) {
+      return []
+    }
+    return [
+      {
+        text: record['str'].slice(0, 120),
+        x,
+        y,
+        width,
+        height,
+      },
+    ]
+  })
 }
 
 function awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -432,6 +570,23 @@ async function loadAndInspectPdf(
       async getPage(pageNumber) {
         if (destroyed) throw new PdfIntakeError('processing-failed')
         return createPageHandle(await pdf.getPage(pageNumber))
+      },
+      async getFieldTargets(pageNumber) {
+        if (destroyed) throw new PdfIntakeError('processing-failed')
+        const page = await pdf.getPage(pageNumber)
+        try {
+          const [annotations, textContent] = await Promise.all([
+            page.getAnnotations({ intent: 'any' }),
+            page.getTextContent({ includeMarkedContent: false }),
+          ])
+          return buildPdfTargetFields(
+            pageNumber,
+            getPdfWidgets(annotations),
+            getPdfTextSpans(textContent.items),
+          )
+        } finally {
+          page.cleanup()
+        }
       },
       async destroy() {
         if (destroyed) return

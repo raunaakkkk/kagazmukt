@@ -4,7 +4,30 @@ import {
   useState,
   type ChangeEvent,
   type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react'
+import {
+  ProfileFieldIdSchema,
+  PROFILE_FIELD_IDS,
+  PROFILE_FIELD_LABELS,
+  type ProfileFieldId,
+} from '../domain/schema'
+import {
+  validateManualMapping,
+} from '../policy/field-policy'
+import {
+  ManualTextPlacementSchema,
+  mergePdfTargetFields,
+  nudgePdfRectangle,
+  pdfRectangleToViewport,
+  resizePdfRectangleFromViewportCorner,
+  viewportDragToPdfRectangle,
+  type ManualTextPlacement,
+  type PdfMatrix,
+  type PdfRectangle,
+  type PdfTargetField,
+} from './pdf-fields'
 import {
   MAX_PDF_PAGE_PIXELS,
   PDF_RENDER_TIMEOUT_MS,
@@ -64,7 +87,24 @@ function getErrorMessage(error: unknown): string {
 interface RenderSettings {
   cssWidth: number
   cssHeight: number
+  cssScale: number
   renderScale: number
+}
+
+interface PageView {
+  pageNumber: number
+  width: number
+  height: number
+  matrix: PdfMatrix
+  visiblePage: PdfRectangle
+}
+
+interface PointerGesture {
+  kind: 'place' | 'move' | 'resize'
+  pointerId: number
+  start: { x: number; y: number }
+  placementId?: string
+  initialRectangle?: PdfRectangle
 }
 
 export function calculateRenderSettings(
@@ -96,6 +136,7 @@ export function calculateRenderSettings(
   return {
     cssWidth: Math.round(pageWidth * cssScale),
     cssHeight: Math.round(pageHeight * cssScale),
+    cssScale,
     renderScale,
   }
 }
@@ -120,15 +161,139 @@ export default function PdfWorkspace({
   const [viewerWidth, setViewerWidth] = useState(0)
   const [isDragging, setIsDragging] = useState(false)
   const [renderRevision, setRenderRevision] = useState(0)
+  const [targetFields, setTargetFields] = useState<PdfTargetField[]>([])
+  const [manualPlacements, setManualPlacements] = useState<
+    ManualTextPlacement[]
+  >([])
+  const [pageView, setPageView] = useState<PageView | null>(null)
+  const [lensRevision, setLensRevision] = useState(0)
+  const [manualLabel, setManualLabel] = useState('')
+  const [manualProfileField, setManualProfileField] =
+    useState<ProfileFieldId>('fullName')
+  const [visualConfirmation, setVisualConfirmation] = useState(false)
+  const [isAddingTextArea, setIsAddingTextArea] = useState(false)
+  const [selectedPlacementId, setSelectedPlacementId] = useState('')
+  const [selectedTargetId, setSelectedTargetId] = useState('')
+  const [placementError, setPlacementError] = useState('')
+  const [draftPlacementRect, setDraftPlacementRect] =
+    useState<PdfRectangle | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const viewerRef = useRef<HTMLDivElement>(null)
+  const pageSurfaceRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const contextCanvasRef = useRef<HTMLCanvasElement>(null)
   const documentRef = useRef<OpenPdfDocument | null>(null)
   const operationRef = useRef<PdfIntakeOperation | null>(null)
   const renderTaskRef = useRef<PdfRenderTask | null>(null)
   const renderSettledRef = useRef(Promise.resolve())
   const generationRef = useRef(0)
   const resetRevisionRef = useRef(sessionResetRevision)
+  const pointerGestureRef = useRef<PointerGesture | null>(null)
+  const undoHistoryRef = useRef<ManualTextPlacement[][]>([])
+  const placementSequenceRef = useRef(0)
+
+  const manualPolicy =
+    manualLabel.trim().length > 0
+      ? validateManualMapping(
+          {
+            id: 'manual-pdf-target',
+            label: manualLabel.trim(),
+            isHidden: false,
+            isPrefilled: false,
+            isReadOnly: false,
+          },
+          manualProfileField,
+        )
+      : null
+  const selectedTarget = targetFields.find(
+    (field) => field.id === selectedTargetId,
+  )
+  const selectedPlacement = manualPlacements.find(
+    (placement) => placement.id === selectedPlacementId,
+  )
+
+  useEffect(() => {
+    const source = canvasRef.current
+    const contextCanvas = contextCanvasRef.current
+    if (
+      !isVisible ||
+      source === null ||
+      contextCanvas === null ||
+      pageView === null ||
+      pageView.pageNumber !== pageNumber ||
+      source.width === 0 ||
+      source.height === 0
+    ) {
+      return
+    }
+
+    const context = contextCanvas.getContext('2d')
+    if (context === null) return
+    const targetWidget = selectedTarget?.widgets.find(
+      (widget) => widget.pageNumber === pageNumber,
+    )
+    const selectedRegion =
+      selectedPlacement?.pageNumber === pageNumber
+        ? selectedPlacement.rectangle
+        : targetWidget?.rectangle
+    const pageWidth = pageView.visiblePage.xMax - pageView.visiblePage.xMin
+    const pageHeight = pageView.visiblePage.yMax - pageView.visiblePage.yMin
+    const region =
+      selectedRegion ??
+      {
+        xMin: pageView.visiblePage.xMin + pageWidth / 2 - Math.min(90, pageWidth / 4),
+        xMax: pageView.visiblePage.xMin + pageWidth / 2 + Math.min(90, pageWidth / 4),
+        yMin: pageView.visiblePage.yMin + pageHeight / 2 - Math.min(45, pageHeight / 8),
+        yMax: pageView.visiblePage.yMin + pageHeight / 2 + Math.min(45, pageHeight / 8),
+      }
+    const viewportRect = pdfRectangleToViewport(region, pageView.matrix)
+    const pixelScaleX = source.width / pageView.width
+    const pixelScaleY = source.height / pageView.height
+    const marginX = Math.max(24, viewportRect.width * 0.8) * pixelScaleX
+    const marginY = Math.max(18, viewportRect.height * 1.2) * pixelScaleY
+    const left = Math.max(0, viewportRect.left * pixelScaleX - marginX)
+    const top = Math.max(0, viewportRect.top * pixelScaleY - marginY)
+    const right = Math.min(
+      source.width,
+      (viewportRect.left + viewportRect.width) * pixelScaleX + marginX,
+    )
+    const bottom = Math.min(
+      source.height,
+      (viewportRect.top + viewportRect.height) * pixelScaleY + marginY,
+    )
+    const sourceWidth = right - left
+    const sourceHeight = bottom - top
+    if (sourceWidth <= 0 || sourceHeight <= 0) return
+
+    context.clearRect(0, 0, contextCanvas.width, contextCanvas.height)
+    context.fillStyle = '#fffdf8'
+    context.fillRect(0, 0, contextCanvas.width, contextCanvas.height)
+    const scale = Math.min(
+      contextCanvas.width / sourceWidth,
+      contextCanvas.height / sourceHeight,
+    )
+    const destinationWidth = sourceWidth * scale
+    const destinationHeight = sourceHeight * scale
+    context.drawImage(
+      source,
+      left,
+      top,
+      sourceWidth,
+      sourceHeight,
+      (contextCanvas.width - destinationWidth) / 2,
+      (contextCanvas.height - destinationHeight) / 2,
+      destinationWidth,
+      destinationHeight,
+    )
+  }, [
+    isVisible,
+    lensRevision,
+    manualPlacements,
+    pageNumber,
+    pageView,
+    selectedPlacement,
+    selectedTarget,
+  ])
 
   function releaseDocument(target: OpenPdfDocument | null) {
     if (target === null) return Promise.resolve()
@@ -165,6 +330,13 @@ export default function PdfWorkspace({
     setZoom(1)
     setErrorMessage('')
     setPreviewErrorMessage('')
+    setPageView(null)
+    setTargetFields([])
+    setManualPlacements([])
+    setSelectedPlacementId('')
+    setSelectedTargetId('')
+    setIsAddingTextArea(false)
+    undoHistoryRef.current = []
     onDocumentWorkChange(operationRef.current !== null)
     try {
       await releaseDocument(current)
@@ -185,6 +357,15 @@ export default function PdfWorkspace({
     setPreviewErrorMessage('')
     setPageNumber(1)
     setZoom(1)
+    setPageView(null)
+    setTargetFields([])
+    setManualPlacements([])
+    setSelectedPlacementId('')
+    setSelectedTargetId('')
+    setIsAddingTextArea(false)
+    setDraftPlacementRect(null)
+    pointerGestureRef.current = null
+    undoHistoryRef.current = []
     const current = documentRef.current
     documentRef.current = null
     setDocument(null)
@@ -226,10 +407,42 @@ export default function PdfWorkspace({
           await nextDocument.destroy()
           return
         }
+        const foundFields: PdfTargetField[] = []
+        try {
+          for (
+            let targetPage = 1;
+            targetPage <= nextDocument.pageCount;
+            targetPage += 1
+          ) {
+            foundFields.push(
+              ...(await nextDocument.getFieldTargets(targetPage)),
+            )
+            if (
+              generation !== generationRef.current ||
+              operationRef.current !== operation
+            ) {
+              await nextDocument.destroy()
+              return
+            }
+          }
+        } catch {
+          await nextDocument.destroy()
+          throw new PdfIntakeError('processing-failed')
+        }
+        const detectedFields = mergePdfTargetFields(foundFields)
         const previousDocument = documentRef.current
         cancelRender()
         documentRef.current = nextDocument
         setDocument(nextDocument)
+        setTargetFields(detectedFields)
+        setManualPlacements([])
+        setPageView(null)
+        setSelectedPlacementId('')
+        setSelectedTargetId('')
+        setIsAddingTextArea(false)
+        setDraftPlacementRect(null)
+        pointerGestureRef.current = null
+        undoHistoryRef.current = []
         setPageNumber(1)
         setZoom(1)
         setErrorMessage('')
@@ -302,6 +515,7 @@ export default function PdfWorkspace({
     const previousTask = renderTaskRef.current
     previousTask?.cancel()
     renderTaskRef.current = null
+    setPageView(null)
 
     async function renderCurrentPage() {
       await previousRender
@@ -319,6 +533,7 @@ export default function PdfWorkspace({
           window.devicePixelRatio || 1,
         )
         const viewport = currentPage.getViewport(settings.renderScale)
+        const cssViewport = currentPage.getViewport(settings.cssScale)
         const canvas = canvasRef.current
         if (canvas === null) return
         const width = Math.ceil(viewport.width)
@@ -330,6 +545,13 @@ export default function PdfWorkspace({
         canvas.height = height
         canvas.style.width = `${settings.cssWidth}px`
         canvas.style.height = `${settings.cssHeight}px`
+        setPageView({
+          pageNumber,
+          width: settings.cssWidth,
+          height: settings.cssHeight,
+          matrix: cssViewport.transform,
+          visiblePage: currentPage.visiblePage,
+        })
         const task = viewport.render(canvas)
         renderTaskRef.current = task
         renderSettledRef.current = task.promise.then(
@@ -343,6 +565,7 @@ export default function PdfWorkspace({
         }, PDF_RENDER_TIMEOUT_MS)
         try {
           await task.promise
+          if (!cancelled) setLensRevision((revision) => revision + 1)
         } catch {
           if (!cancelled) {
             setPreviewErrorMessage(
@@ -382,6 +605,9 @@ export default function PdfWorkspace({
       renderTaskRef.current = null
       const current = documentRef.current
       documentRef.current = null
+      setPageView(null)
+      setTargetFields([])
+      setManualPlacements([])
       if (current !== null) {
         void current.destroy().catch(() => {
           if (isMounted) {
@@ -399,6 +625,242 @@ export default function PdfWorkspace({
       dispose()
     }
   }, [])
+
+  function getPagePoint(event: { clientX: number; clientY: number }) {
+    const surface = pageSurfaceRef.current
+    if (surface === null) return null
+    const bounds = surface.getBoundingClientRect()
+    return {
+      x: event.clientX - bounds.left,
+      y: event.clientY - bounds.top,
+    }
+  }
+
+  function savePlacementUndoState() {
+    undoHistoryRef.current.push([...manualPlacements])
+    if (undoHistoryRef.current.length > 50) {
+      undoHistoryRef.current.shift()
+    }
+  }
+
+  function startPointerGesture(
+    event: ReactPointerEvent<HTMLElement>,
+    kind: PointerGesture['kind'],
+    placementId?: string,
+  ) {
+    if (event.button !== 0 || pageView?.pageNumber !== pageNumber) return
+    const start = getPagePoint(event)
+    if (start === null) return
+    event.preventDefault()
+    event.stopPropagation()
+    const placement = manualPlacements.find(
+      (candidate) => candidate.id === placementId,
+    )
+    if (kind !== 'place' && placement === undefined) return
+    if (kind !== 'place') {
+      savePlacementUndoState()
+      if (placementId !== undefined) setSelectedPlacementId(placementId)
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
+    pointerGestureRef.current = {
+      kind,
+      pointerId: event.pointerId,
+      start,
+      ...(placementId === undefined ? {} : { placementId }),
+      ...(placement === undefined
+        ? {}
+        : { initialRectangle: placement.rectangle }),
+    }
+    setDraftPlacementRect(null)
+    setPlacementError('')
+  }
+
+  function handleSurfacePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!isAddingTextArea) return
+    if (!visualConfirmation) {
+      setPlacementError('Confirm the printed label and empty area before placing text.')
+      return
+    }
+    if (manualPolicy === null || !manualPolicy.allowed) {
+      setPlacementError(
+        manualPolicy?.reason ?? 'Enter a supported label and profile field.',
+      )
+      return
+    }
+    startPointerGesture(event, 'place')
+  }
+
+  function handleSurfacePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const gesture = pointerGestureRef.current
+    if (
+      gesture === null ||
+      gesture.pointerId !== event.pointerId ||
+      pageView === null
+    ) {
+      return
+    }
+    const currentPoint = getPagePoint(event)
+    if (currentPoint === null) return
+    try {
+      if (gesture.kind === 'place') {
+        setDraftPlacementRect(
+          viewportDragToPdfRectangle(
+            pageView.matrix,
+            gesture.start,
+            currentPoint,
+            pageView.visiblePage,
+          ),
+        )
+        return
+      }
+      if (
+        gesture.placementId === undefined ||
+        gesture.initialRectangle === undefined
+      ) {
+        return
+      }
+      const nextRectangle =
+        gesture.kind === 'move'
+          ? nudgePdfRectangle(
+              gesture.initialRectangle,
+              pageView.matrix,
+              currentPoint.x - gesture.start.x,
+              currentPoint.y - gesture.start.y,
+              pageView.visiblePage,
+            )
+          : resizePdfRectangleFromViewportCorner(
+              gesture.initialRectangle,
+              pageView.matrix,
+              currentPoint,
+              pageView.visiblePage,
+            )
+      setManualPlacements((current) =>
+        current.map((placement) =>
+          placement.id === gesture.placementId
+            ? { ...placement, rectangle: nextRectangle }
+            : placement,
+        ),
+      )
+    } catch (error) {
+      setDraftPlacementRect(null)
+      setPlacementError(
+        error instanceof Error
+          ? error.message
+          : 'This placement is outside the visible page.',
+      )
+    }
+  }
+
+  function handleSurfacePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const gesture = pointerGestureRef.current
+    if (gesture === null || gesture.pointerId !== event.pointerId) return
+    if (gesture.kind === 'place' && draftPlacementRect !== null) {
+      try {
+        const id = `manual-p${pageNumber}-${++placementSequenceRef.current}`
+        const placement = ManualTextPlacementSchema.parse({
+          id,
+          pageNumber,
+          label: manualLabel.trim(),
+          profileFieldId: manualProfileField,
+          rectangle: draftPlacementRect,
+          visuallyConfirmed: true,
+        })
+        savePlacementUndoState()
+        setManualPlacements((current) => [...current, placement])
+        setSelectedPlacementId(placement.id)
+        setPlacementError('')
+        setIsAddingTextArea(false)
+      } catch {
+        setPlacementError('Drag a larger text area inside the visible page.')
+      }
+    }
+    pointerGestureRef.current = null
+    setDraftPlacementRect(null)
+  }
+
+  function undoPlacement() {
+    const previous = undoHistoryRef.current.pop()
+    if (previous === undefined) return
+    setManualPlacements(previous)
+    setSelectedPlacementId(previous.at(-1)?.id ?? '')
+    setPlacementError('')
+  }
+
+  function removePlacement(placementId: string) {
+    savePlacementUndoState()
+    setManualPlacements((current) =>
+      current.filter((placement) => placement.id !== placementId),
+    )
+    setSelectedPlacementId('')
+  }
+
+  function handlePlacementKeyDown(
+    event: ReactKeyboardEvent<HTMLDivElement>,
+    placement: ManualTextPlacement,
+  ) {
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault()
+      removePlacement(placement.id)
+      return
+    }
+    const directions: Record<string, readonly [number, number]> = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+    }
+    const direction = directions[event.key]
+    if (direction === undefined || pageView?.pageNumber !== pageNumber) return
+    event.preventDefault()
+    savePlacementUndoState()
+    try {
+      const currentBox = pdfRectangleToViewport(
+        placement.rectangle,
+        pageView.matrix,
+      )
+      const rectangle = event.shiftKey
+        ? resizePdfRectangleFromViewportCorner(
+            placement.rectangle,
+            pageView.matrix,
+            {
+              x: currentBox.left + currentBox.width + direction[0],
+              y: currentBox.top + currentBox.height + direction[1],
+            },
+            pageView.visiblePage,
+          )
+        : nudgePdfRectangle(
+            placement.rectangle,
+            pageView.matrix,
+            direction[0],
+            direction[1],
+            pageView.visiblePage,
+          )
+      setManualPlacements((current) =>
+        current.map((candidate) =>
+          candidate.id === placement.id
+            ? { ...candidate, rectangle }
+            : candidate,
+        ),
+      )
+    } catch {
+      setPlacementError('This placement cannot move farther outside the page.')
+    }
+  }
+
+  function beginManualPlacement() {
+    if (!visualConfirmation) {
+      setPlacementError('Confirm the printed label and empty area before placing text.')
+      return
+    }
+    if (manualPolicy === null || !manualPolicy.allowed) {
+      setPlacementError(
+        manualPolicy?.reason ?? 'Enter a supported label and profile field.',
+      )
+      return
+    }
+    setPlacementError('')
+    setIsAddingTextArea(true)
+  }
 
   function chooseFile() {
     fileInputRef.current?.click()
@@ -626,14 +1088,322 @@ export default function PdfWorkspace({
                 </button>
               </div>
             ) : (
-              <canvas
-                aria-label={`Rendered page ${pageNumber} of ${document.pageCount}`}
-                className="pdf-canvas"
-                ref={canvasRef}
-                role="img"
-              />
+              <div
+                className={`pdf-page-surface${isAddingTextArea ? ' is-placement-mode' : ''}`}
+                onPointerCancel={handleSurfacePointerUp}
+                onPointerDown={handleSurfacePointerDown}
+                onPointerMove={handleSurfacePointerMove}
+                onPointerUp={handleSurfacePointerUp}
+                ref={pageSurfaceRef}
+                style={
+                  pageView?.pageNumber === pageNumber
+                    ? { width: pageView.width, height: pageView.height }
+                    : undefined
+                }
+              >
+                <canvas
+                  aria-label={`Rendered page ${pageNumber} of ${document.pageCount}`}
+                  className="pdf-canvas"
+                  ref={canvasRef}
+                  role="img"
+                />
+                {pageView?.pageNumber === pageNumber && (
+                  <>
+                    {targetFields.flatMap((field) =>
+                      field.supported
+                        ? field.widgets
+                            .filter((widget) => widget.pageNumber === pageNumber)
+                            .map((widget) => {
+                              const box = pdfRectangleToViewport(
+                                widget.rectangle,
+                                pageView.matrix,
+                              )
+                              return (
+                                <button
+                                  aria-label={`Detected field ${field.label}, page ${pageNumber}`}
+                                  className={`pdf-detected-field${selectedTargetId === field.id ? ' is-selected' : ''}`}
+                                  key={`${field.id}-${widget.identity}`}
+                                  onClick={() => setSelectedTargetId(field.id)}
+                                  style={{
+                                    left: box.left,
+                                    top: box.top,
+                                    width: box.width,
+                                    height: box.height,
+                                  }}
+                                  title={`${field.label}${field.required ? ', required' : ''}`}
+                                  type="button"
+                                />
+                              )
+                            })
+                        : [],
+                    )}
+                    {manualPlacements
+                      .filter((placement) => placement.pageNumber === pageNumber)
+                      .map((placement) => {
+                        const box = pdfRectangleToViewport(
+                          placement.rectangle,
+                          pageView.matrix,
+                        )
+                        return (
+                          <div
+                            aria-label={`Text area ${placement.label}, profile field ${PROFILE_FIELD_LABELS[placement.profileFieldId]}. Use arrow keys to move, Shift and arrow keys to resize, or Delete to remove.`}
+                            aria-pressed={selectedPlacementId === placement.id}
+                            className={`pdf-manual-placement${selectedPlacementId === placement.id ? ' is-selected' : ''}`}
+                            key={placement.id}
+                            onClick={() => setSelectedPlacementId(placement.id)}
+                            onKeyDown={(event) =>
+                              handlePlacementKeyDown(event, placement)
+                            }
+                            onPointerDown={(event) =>
+                              startPointerGesture(event, 'move', placement.id)
+                            }
+                            role="button"
+                            style={{
+                              left: box.left,
+                              top: box.top,
+                              width: box.width,
+                              height: box.height,
+                            }}
+                            tabIndex={0}
+                          >
+                            <span>{placement.label}</span>
+                            <span
+                              aria-hidden="true"
+                              className="pdf-placement-resize-handle"
+                              onPointerDown={(event) =>
+                                startPointerGesture(event, 'resize', placement.id)
+                              }
+                            />
+                          </div>
+                        )
+                      })}
+                    {draftPlacementRect !== null && (
+                      <div
+                        aria-hidden="true"
+                        className="pdf-manual-placement is-draft"
+                        style={pdfRectangleToViewport(
+                          draftPlacementRect,
+                          pageView.matrix,
+                        )}
+                      >
+                        <span>{manualLabel}</span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             )}
           </div>
+          <section aria-label="PDF fields and manual text areas" className="pdf-fields-panel">
+            <div className="pdf-fields-heading">
+              <div>
+                <p className="eyebrow">FIELD REVIEW</p>
+                <h3>Detected fields</h3>
+              </div>
+              <span>{targetFields.length} {targetFields.length === 1 ? 'field' : 'fields'}</span>
+            </div>
+            <p className="pdf-fields-intro">
+              Only empty, visible, unlocked single-line text fields are eligible.
+              Checkboxes, selections and other controls stay outside text placement.
+              Scanned pages can be used as visual templates; KagazMukt cannot verify
+              their printed labels or detect blank lines.
+            </p>
+            {targetFields.length === 0 ? (
+              <p className="pdf-no-fields">
+                No fillable text widgets were found. You can still add a text area
+                after visually confirming its printed label and empty region.
+              </p>
+            ) : (
+              <ul className="pdf-target-list">
+                {targetFields.map((field) => (
+                  <li key={field.id}>
+                    <button
+                      aria-pressed={selectedTargetId === field.id}
+                      className="pdf-target-row"
+                      onClick={() => {
+                        setSelectedTargetId(field.id)
+                        const firstWidget = field.widgets[0]
+                        if (firstWidget !== undefined) {
+                          setPageNumber(firstWidget.pageNumber)
+                        }
+                      }}
+                      type="button"
+                    >
+                      <span>
+                        <strong>{field.label}</strong>
+                        <small>
+                          Page {field.widgets[0]?.pageNumber ?? '—'} ·{' '}
+                          {field.labelSource.replaceAll('-', ' ')}
+                          {field.required ? ' · required' : ''}
+                        </small>
+                        <small>
+                          {field.fieldType === 'single-line-text'
+                            ? 'Single-line text'
+                            : 'Unsupported control'}
+                          {field.maxLength !== undefined
+                            ? ` · up to ${field.maxLength} characters`
+                            : ''}
+                          {field.widgets.length > 1
+                            ? ` · ${field.widgets.length} shared placements`
+                            : ''}
+                        </small>
+                        {field.nearbyContext && (
+                          <small>Nearby printed text: {field.nearbyContext}</small>
+                        )}
+                        {field.reason && (
+                          <small className="pdf-target-reason">{field.reason}</small>
+                        )}
+                      </span>
+                      <span className={field.supported ? 'pdf-field-supported' : 'pdf-field-unsupported'}>
+                        {field.supported ? 'Text field' : 'Not supported'}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="pdf-manual-editor">
+              <div>
+                <h4>Add a text area</h4>
+                <p>
+                  Type the label and choose an approved profile field. A manual
+                  placement never fills a value by itself.
+                </p>
+              </div>
+              <div className="pdf-label-review">
+                <figure className="pdf-context-lens">
+                  <figcaption>
+                    Printed-page close-up · local pixels, not OCR
+                  </figcaption>
+                  <canvas
+                    aria-label="Magnified printed page region"
+                    className="pdf-context-canvas"
+                    height={150}
+                    ref={contextCanvasRef}
+                    role="img"
+                    width={360}
+                  />
+                  <strong>
+                    {selectedTarget?.nearbyContext ||
+                      'Inspect the printed page visually; no label was detected.'}
+                  </strong>
+                </figure>
+              <label>
+                Type the label you can see
+                <input
+                  maxLength={120}
+                  onChange={(event) => {
+                    setManualLabel(event.currentTarget.value)
+                    setPlacementError('')
+                  }}
+                  type="text"
+                  value={manualLabel}
+                />
+              </label>
+              </div>
+              <label>
+                Profile field
+                <select
+                  onChange={(event) =>
+                    {
+                      const parsedField = ProfileFieldIdSchema.safeParse(
+                        event.currentTarget.value,
+                      )
+                      if (parsedField.success) {
+                        setManualProfileField(parsedField.data)
+                      }
+                    }
+                  }
+                  value={manualProfileField}
+                >
+                  {PROFILE_FIELD_IDS.map((fieldId) => (
+                    <option key={fieldId} value={fieldId}>
+                      {PROFILE_FIELD_LABELS[fieldId]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="pdf-visual-confirmation">
+                <input
+                  checked={visualConfirmation}
+                  onChange={(event) =>
+                    setVisualConfirmation(event.currentTarget.checked)
+                  }
+                  type="checkbox"
+                />
+                I confirmed the printed label and empty region on the page.
+              </label>
+              {manualPolicy !== null && !manualPolicy.allowed && (
+                <p className="pdf-target-reason" role="status">
+                  {manualPolicy.reason}
+                </p>
+              )}
+              {placementError && (
+                <p className="pdf-target-reason" role="alert">
+                  {placementError}
+                </p>
+              )}
+              {isAddingTextArea && (
+                <p aria-live="polite" className="pdf-placement-instruction" role="status">
+                  Drag across the blank area on page {pageNumber}. Move the region
+                  with pointer or arrow keys; resize from its corner.
+                </p>
+              )}
+              <div className="pdf-placement-actions">
+                <button
+                  className="pdf-primary-button"
+                  disabled={
+                    manualLabel.trim().length === 0 ||
+                    manualPolicy === null ||
+                    !manualPolicy.allowed ||
+                    !visualConfirmation ||
+                    isAddingTextArea
+                  }
+                  onClick={beginManualPlacement}
+                  type="button"
+                >
+                  {isAddingTextArea ? 'Drag on the page' : 'Add text area'}
+                </button>
+                <button
+                  className="pdf-secondary-button"
+                  disabled={undoHistoryRef.current.length === 0}
+                  onClick={undoPlacement}
+                  type="button"
+                >
+                  Undo placement
+                </button>
+                {selectedPlacementId && (
+                  <button
+                    className="pdf-secondary-button"
+                    onClick={() => removePlacement(selectedPlacementId)}
+                    type="button"
+                  >
+                    Remove selected area
+                  </button>
+                )}
+              </div>
+              {manualPlacements.length > 0 && (
+                <ul aria-label="Manual text areas" className="pdf-placement-list">
+                  {manualPlacements.map((placement) => (
+                    <li key={placement.id}>
+                      <span>
+                        {placement.label} → {PROFILE_FIELD_LABELS[placement.profileFieldId]}
+                        {' · '}page {placement.pageNumber}
+                      </span>
+                      <button
+                        aria-label={`Remove ${placement.label} text area`}
+                        className="pdf-text-button"
+                        onClick={() => removePlacement(placement.id)}
+                        type="button"
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
         </>
       )}
     </section>

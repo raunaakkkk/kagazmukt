@@ -737,8 +737,8 @@ export default function ProfileWorkspace({
           <h3 id="real-workflow-title">Your form workspace</h3>
           <p>
             Your profile is separate from the fictional examples. Open a blank
-            PDF to see a local preview; field extraction and suggestions come
-            in later steps.
+            PDF to see a local preview and inspect blank text fields. Suggested
+            matches and autofill come in later steps.
           </p>
         </section>
       </div>

@@ -1,6 +1,7 @@
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -13,6 +14,7 @@ import type {
   PdfIntakeOperation,
   PdfIntakeProgress,
 } from './pdf-intake'
+import type { PdfTargetField } from './pdf-fields'
 
 const intakeMocks = vi.hoisted(() => ({
   createPdfIntakeOperation: vi.fn(),
@@ -40,17 +42,27 @@ interface PendingIntake {
 
 const pendingIntakes: PendingIntake[] = []
 
-function createPdfDocument(pageCount: number): OpenPdfDocument & {
+function createPdfDocument(
+  pageCount: number,
+  targets: PdfTargetField[] = [],
+): OpenPdfDocument & {
   destroy: ReturnType<typeof vi.fn>
 } {
   return {
     pageCount,
     widgetCount: 0,
+    getFieldTargets: async (pageNumber) =>
+      targets.filter((field) =>
+        field.widgets.some((widget) => widget.pageNumber === pageNumber),
+      ),
     getPage: async () => ({
       cleanup: vi.fn(),
+      visiblePage: { xMin: 0, yMin: 0, xMax: 612, yMax: 792 },
+      rotation: 0,
       getViewport: (scale) => ({
         width: 612 * scale,
         height: 792 * scale,
+        transform: [scale, 0, 0, -scale, 0, 792 * scale],
         render: () => ({
           promise: Promise.resolve(),
           cancel: vi.fn(),
@@ -91,6 +103,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.clearAllMocks()
 })
 
@@ -100,6 +113,153 @@ it('keeps canvas rendering within the eight-megapixel page budget', () => {
     Math.ceil(20_000 * settings.renderScale) *
       Math.ceil(30_000 * settings.renderScale),
   ).toBeLessThanOrEqual(8_000_000)
+})
+
+it('lists PDF widgets and creates a reviewed, policy-approved manual text area', async () => {
+  const user = userEvent.setup()
+  const { buildPdfTargetFields } = await import('./pdf-fields')
+  const target = buildPdfTargetFields(
+    1,
+    [
+      {
+        identity: 'widget-email-1',
+        fieldName: 'emailAddress',
+        title: 'Email address',
+        alternativeText: '',
+        fieldType: 'Tx',
+        fieldValue: '',
+        rectangle: [72, 610, 260, 638],
+        flags: 4,
+        fieldFlags: 0,
+        required: true,
+        maxLength: 80,
+        multiLine: false,
+      },
+    ],
+    [],
+  )
+  const { container } = render(
+    <PdfWorkspace
+      isVisible
+      onClose={vi.fn()}
+      onDocumentWorkChange={vi.fn()}
+      sessionResetRevision={0}
+    />,
+  )
+  await user.upload(
+    fileInput(container),
+    new File(['synthetic'], 'fixture.pdf', { type: 'application/pdf' }),
+  )
+  await actResolve(pendingIntakes[0], createPdfDocument(2, target))
+
+  expect(await screen.findByText('Email address')).toBeTruthy()
+  expect(
+    screen.getByText('Page 1 · accessible title · required'),
+  ).toBeTruthy()
+  expect(
+    screen.getByRole('button', {
+      name: 'Detected field Email address, page 1',
+    }),
+  ).toBeTruthy()
+  expect(
+    screen.getByText(/scanned pages can be used as visual templates/i),
+  ).toBeTruthy()
+  expect(
+    await screen.findByRole('img', { name: 'Magnified printed page region' }),
+  ).toBeTruthy()
+
+  await user.type(
+    screen.getByLabelText('Type the label you can see'),
+    'Email address',
+  )
+  await user.selectOptions(screen.getByLabelText('Profile field'), 'email')
+  await user.click(
+    screen.getByLabelText(
+      'I confirmed the printed label and empty region on the page.',
+    ),
+  )
+  await user.click(screen.getByRole('button', { name: 'Add text area' }))
+  expect(
+    screen.getByText(/drag across the blank area on page 1/i),
+  ).toBeTruthy()
+
+  const surface = container.querySelector<HTMLElement>('.pdf-page-surface')
+  if (surface === null) throw new Error('Expected the rendered PDF page surface.')
+  vi.spyOn(surface, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 0,
+    left: 0,
+    top: 0,
+    right: 612,
+    bottom: 792,
+    width: 612,
+    height: 792,
+    toJSON: () => ({}),
+  })
+  vi.spyOn(surface, 'setPointerCapture').mockImplementation(() => {})
+  vi.spyOn(surface, 'releasePointerCapture').mockImplementation(() => {})
+  fireEvent.pointerDown(surface, {
+    button: 0,
+    clientX: 100,
+    clientY: 200,
+    pointerId: 7,
+  })
+  fireEvent.pointerMove(surface, {
+    clientX: 300,
+    clientY: 240,
+    pointerId: 7,
+  })
+  fireEvent.pointerUp(surface, {
+    clientX: 300,
+    clientY: 240,
+    pointerId: 7,
+  })
+
+  const placement = screen.getByRole('button', {
+    name: /Text area Email address, profile field Email/,
+  })
+  expect(placement).toBeTruthy()
+  expect(
+    screen.getByText('Email address → Email · page 1'),
+  ).toBeTruthy()
+
+  placement.focus()
+  await user.keyboard('{ArrowRight}')
+  await user.keyboard('{Shift>}{ArrowDown}{/Shift}')
+  expect(placement.getAttribute('aria-pressed')).toBe('true')
+
+  await user.keyboard('{Delete}')
+  expect(
+    screen.queryByRole('button', {
+      name: /Text area Email address, profile field Email/,
+    }),
+  ).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Undo placement' }))
+  expect(
+    screen.getByRole('button', {
+      name: /Text area Email address, profile field Email/,
+    }),
+  ).toBeTruthy()
+
+  await user.upload(
+    fileInput(container),
+    new File(['replacement'], 'replacement.pdf', { type: 'application/pdf' }),
+  )
+  const replacement = createPdfDocument(1)
+  await actResolve(pendingIntakes[1], replacement)
+  expect(
+    await screen.findByText(/no fillable text widgets were found/i),
+  ).toBeTruthy()
+  expect(
+    screen.queryByRole('button', {
+      name: /Detected field Email address, page 1/,
+    }),
+  ).toBeNull()
+  expect(
+    screen.queryByRole('button', {
+      name: /Text area Email address, profile field Email/,
+    }),
+  ).toBeNull()
 })
 
 it('renders a multipage document and supports page, zoom, fit, and removal controls', async () => {

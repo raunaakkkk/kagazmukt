@@ -362,11 +362,70 @@
 - None for Step 07.
 - Remaining limitation: PDF.js cannot provide a strict process-wide heap or decompression bomb limit. Complex documents can still consume browser resources; PDF.js parser defects remain a supply-chain/runtime risk. Cancellation and cleanup do not guarantee memory zeroization.
 - Remaining limitation: digital signatures and file attachments are detected by PDF.js metadata/annotations but the PDF format is complex; unknown/unsupported active structures must be rechecked as PDF.js and browser APIs evolve.
-- Remaining limitation: field extraction and export remain future work.
+- Remaining limitation: reviewed field extraction/manual placement is covered by Step 08 below; matching and PDF export remain future work.
 
 ### Next
 
-- Step 08 — Extract and label PDF fields. Do not implement Step 08 in this turn.
+- Step 08 — Extract and label PDF fields. Completed in the section below.
+
+## Step 08 — Detect fields and place text
+
+- [x] Read PDF.js widget annotations and page text content locally; keep stable page/widget identity, label source, nearby context, geometry, type, maximum length, and required state.
+- [x] Show only blank, visible, unlocked, writable single-line text widgets as eligible; visibly mark unknown/conflicting labels and unsupported controls, and apply the shared policy to all detected and manual labels.
+- [x] Group widgets only by shared PDF field identity; keep unrelated fields with identical labels distinct.
+- [x] Add reviewed manual text areas for approved profile keys, with typed labels, required visual confirmation, pointer placement/movement, keyboard nudging/resizing, removal, and undo.
+- [x] Use the shared PDF.js viewport transform for crop offsets, rotation, zoom, device-pixel rendering, page switching, and page-bound rectangle clipping.
+- [x] Show a local canvas close-up beside the typed label; it displays page pixels only and does not use OCR or infer fields from blank lines.
+- [x] Add synthetic rotated/multipage and repeated-widget fixtures and focused field/placement tests; replacing a PDF clears the prior targets and placements.
+- [x] Update the data-flow and security notes for bounded field metadata, visual confirmation, and local close-up rendering.
+
+### Files
+
+- Added: `src/pdf/pdf-fields.ts` and `src/pdf/pdf-fields.test.ts`.
+- Updated: `src/pdf/pdf-intake.ts`, `src/pdf/PdfWorkspace.tsx`, `src/pdf/PdfWorkspace.css`, `src/pdf/PdfWorkspace.test.tsx`, `src/test-support/pdf-fixtures.ts`, `src/App.tsx`, `src/App.test.tsx`, `src/profile/ProfileWorkspace.tsx`, `docs/SECURITY.md`, and this status file.
+
+### Choices
+
+- PDF.js annotations and text items are untrusted metadata. Label evidence prefers accessible titles, then meaningful field names, then bounded nearby text; generated generic names remain unknown. Unknown or conflicting evidence requires review and cannot enable a target.
+- Repeated widgets group by a nonempty PDF field name; empty names remain separate by widget identity. The same visible label is not sufficient to merge fields.
+- Manual areas remain geometry plus a typed label and allowlisted profile-field ID. Every manual area requires explicit visual confirmation and passes the existing field policy; it does not fill or approve a value.
+- Scanned PDFs are visual templates only. The close-up is cropped from the existing local preview canvas; no OCR or blank-line inference is performed.
+- The PDF point/viewport affine transform is used for preview geometry and pointer/keyboard placement. Export must reuse this transform in Step 12.
+
+### Checks
+
+- Focused tests — `PASS`: `npm.cmd test -- src/pdf/pdf-fields.test.ts src/pdf/PdfWorkspace.test.tsx --reporter=dot`; 2 files / 13 tests passed.
+- TypeScript — `PASS`: `npm.cmd run typecheck`.
+- Full verification — `PASS`: `npm.cmd run verify`; ESLint, TypeScript, 12 Vitest files / 88 tests, and the production build passed.
+- Real PDF.js browser check — `PASS`: a synthetic no-widget PDF showed zero detected fields. A two-page PDF with 90° and 270° rotations and three widgets parsed through the bundled worker; the two same-identity email widgets appeared as two shared placements, while an identifier field remained unsupported by policy.
+- Browser placement check — `PASS`: a manual email area was added on the rotated second page, shown in the local pixel close-up, moved by arrow key, resized with Shift+arrow, and remained within the page. Zoom and page navigation updated the preview and field overlay.
+- Responsive browser check — `PASS`: inspected at 1440px, 390px, and 320px. The page had no horizontal overflow and PDF controls remained within the viewport.
+- Automated browser limitation: validation used the integrated browser rather than a separate Playwright/E2E runner. Physical mobile devices, Safari/Firefox, and assistive-technology screen-reader output were not tested.
+- Exact PowerShell verification commands:
+
+  ```powershell
+  Set-Location 'D:\KagazMukt'
+  npm.cmd run verify
+  npm.cmd run dev -- --host 127.0.0.1 --port 5173
+  ```
+
+### Manual verification checklist
+
+1. Open a blank PDF and select a harmless, synthetic or blank PDF containing empty text widgets.
+2. Confirm field titles, page numbers, required/length metadata, shared widgets, and unsupported fields.
+3. Use a rotated or scanned page; inspect the local close-up, type the visible label, select an allowed profile key, and confirm the printed label and empty region.
+4. Place a text area; move with arrows, resize with Shift+arrow, remove it, and undo.
+5. Replace the PDF and confirm all prior detected fields and manual areas are gone.
+6. Repeat at 320px or 390px and confirm the document can be inspected without page-level horizontal overflow.
+
+### Blockers
+
+- None identified. PDF metadata and nearby text can still be misleading; users must visually confirm every manual label and region. No OCR, matching, or export is included in this step.
+- The production build reports Vite's existing large JavaScript chunk advisory (>500 kB after minification); the build completed successfully and this step did not add a dependency.
+
+### Next
+
+- Step 09 — Deterministic field matching. Do not implement Step 09 in this turn.
 
 ## Checklist
 
@@ -378,7 +437,7 @@
 - [x] 05 profile
 - [x] 06 encrypted file
 - [x] 07 PDF intake
-- [ ] 08 fields
+- [x] 08 fields
 - [ ] 09 matching
 - [ ] 10 on-device AI
 - [ ] 11 review

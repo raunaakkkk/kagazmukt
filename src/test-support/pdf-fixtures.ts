@@ -1,6 +1,10 @@
 export interface SyntheticPdfOptions {
   pageCount?: number
   widgetCount?: number
+  pageRotations?: number[]
+  widgetFieldNames?: string[]
+  widgetLabels?: string[]
+  widgetValues?: Array<string | null>
   includeSignature?: boolean
   includeJavaScript?: boolean
   includeOpenAction?: boolean
@@ -10,6 +14,10 @@ export interface SyntheticPdfOptions {
 export function createSyntheticPdfBytes({
   pageCount = 1,
   widgetCount = 0,
+  pageRotations = [],
+  widgetFieldNames = [],
+  widgetLabels = [],
+  widgetValues = [],
   includeSignature = false,
   includeJavaScript = false,
   includeOpenAction = false,
@@ -34,7 +42,13 @@ export function createSyntheticPdfBytes({
     contentIds.push(reserveObject())
   }
 
-  const allWidgetCount = widgetCount + Number(includeSignature)
+  const allWidgetCount =
+    Math.max(
+      widgetCount,
+      widgetFieldNames.length,
+      widgetLabels.length,
+      widgetValues.length,
+    ) + Number(includeSignature)
   const widgetIds = Array.from({ length: allWidgetCount }, reserveObject)
   const javascriptId = includeJavaScript || includeOpenAction
     ? reserveObject()
@@ -66,7 +80,7 @@ export function createSyntheticPdfBytes({
     ].join('\n')
     setObject(
       pageId,
-      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R${annotations} >>`,
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Rotate ${pageRotations[index] ?? 0} /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R${annotations} >>`,
     )
     setObject(
       contentId,
@@ -78,10 +92,27 @@ export function createSyntheticPdfBytes({
     const pageIndex = index % pageCount
     const pageId = pageIds[pageIndex]
     const isSignature = includeSignature && index === widgetIds.length - 1
+    const positionInPage = Math.floor(index / pageCount)
+    const left = 72 + (positionInPage % 2) * 250
+    const bottom = 610 - Math.floor(positionInPage / 2) * 70
+    const fieldName = widgetFieldNames[index] ?? `SyntheticField${index + 1}`
+    const label = widgetLabels[index] ?? ''
+    const value = widgetValues[index] ?? ''
+    const escapedLabel = label.replace(/[\\()]/g, '\\$&')
+    const escapedValue = value.replace(/[\\()]/g, '\\$&')
     setObject(
       widgetId,
-      `<< /Type /Annot /Subtype /Widget /FT /${isSignature ? 'Sig' : 'Tx'} /T (Synthetic field ${index + 1}) /F 4 /Rect [72 610 260 638] /P ${pageId} 0 R >>`,
+      `<< /Type /Annot /Subtype /Widget /FT /${isSignature ? 'Sig' : 'Tx'} /T (${fieldName})${label ? ` /TU (${escapedLabel})` : ''}${value ? ` /V (${escapedValue})` : ''} /F 4 /Rect [${left} ${bottom} ${left + 188} ${bottom + 28}] /P ${pageId} 0 R >>`,
     )
+    if (label) {
+      const contentId = contentIds[pageIndex]
+      const originalContent = objects[(contentId ?? 1) - 1] ?? ''
+      const textLine = `BT /F1 10 Tf ${left} ${bottom + 35} Td (${escapedLabel}) Tj ET`
+      setObject(
+        contentId ?? 1,
+        originalContent.replace(/endstream$/, `${textLine}\nendstream`),
+      )
+    }
   })
 
   const catalogEntries = [`/Type /Catalog /Pages ${pagesId} 0 R`]

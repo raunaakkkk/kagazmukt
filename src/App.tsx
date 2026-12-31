@@ -245,7 +245,8 @@ function App() {
               extensions can still expose information. You can explicitly save
               or open a locally encrypted profile file; KagazMukt does not
               recover a lost passphrase. PDFs are parsed and previewed locally;
-              field extraction and matching are not implemented yet.
+              blank text widgets are detected; matching suggestions and
+              autofill are not implemented yet.
             </p>
           </div>
           <button

@@ -218,7 +218,7 @@ it('opens privacy details and returns focus to the link with Escape', async () =
   expect(document.activeElement).toBe(heading)
   expect(
     screen.getByText(
-      /PDFs are parsed and previewed locally; field extraction and matching are not implemented yet/i,
+      /PDFs are parsed and previewed locally; blank text widgets are detected; matching suggestions and autofill are not implemented yet/i,
     ),
   ).toBeTruthy()
 
